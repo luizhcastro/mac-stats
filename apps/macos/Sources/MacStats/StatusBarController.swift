@@ -72,7 +72,7 @@ final class StatusBarController {
                 host.heightAnchor.constraint(equalToConstant: NSStatusBar.system.thickness)
             ])
 
-            Self.fitLength(of: item)
+            fitLength(of: item)
 
             button.target = self
             button.action = #selector(statusItemClicked(_:))
@@ -81,11 +81,13 @@ final class StatusBarController {
         }
     }
 
-    private static func fitLength(of item: NSStatusItem) {
+    /// Only grows while the popover is open: shrinking the item would move it.
+    private func fitLength(of item: NSStatusItem) {
         guard let host = item.button?.subviews.first else { return }
         host.layoutSubtreeIfNeeded()
         let fitting = max(host.intrinsicContentSize.width, host.fittingSize.width)
-        if item.length != fitting { item.length = fitting }
+        guard fitting > item.length || (fitting < item.length && !popover.isShown) else { return }
+        item.length = fitting
     }
 
     private func applyVisibility() {
@@ -107,7 +109,7 @@ final class StatusBarController {
             model.text = text
             if resized, let item = statusItems[metric] {
                 // SwiftUI lays the new text out on the next runloop pass.
-                DispatchQueue.main.async { Self.fitLength(of: item) }
+                DispatchQueue.main.async { [weak self] in self?.fitLength(of: item) }
             }
         }
     }
@@ -127,6 +129,11 @@ final class StatusBarController {
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
         let metric = statusItems.first { $0.value.button === sender }?.key ?? .cpu
+        guard !prefs.windowIcons.contains(metric) else {
+            if popover.isShown { closePopover() }
+            openWindow()
+            return
+        }
         guard popover.isShown else {
             openPopover(anchoredTo: sender, focus: metric)
             return
@@ -201,6 +208,7 @@ final class StatusBarController {
             self.pendingSnapshot = nil
             self.applySnapshot(pending)
         }
+        for item in self.statusItems.values { self.fitLength(of: item) }
     }
 }
 
