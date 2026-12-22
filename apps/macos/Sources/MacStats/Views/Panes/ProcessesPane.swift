@@ -169,7 +169,7 @@ struct ProcessesPane: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .glassSurface(cornerRadius: 8)
+            .cardSurface(cornerRadius: 8)
 
             if let pid = selection,
                let row = rows.first(where: { $0.pid == pid }) {
