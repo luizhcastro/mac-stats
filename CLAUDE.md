@@ -61,6 +61,7 @@ apps/macos/Sources/MacStats/
 │   ├── WiFiMonitor.swift        # CoreWLAN: SSID, RSSI, channel/band/width, txRate
 │   ├── DiskMonitor.swift        # IOKit IOBlockStorageDriver + per-volume capacity + diskutil SMART
 │   ├── BatteryMonitor.swift     # IOPowerSources + AppleSmartBattery registry
+│   ├── EnergyMonitor.swift      # wall energy per day on Macs without a battery (AppleSmartBattery PowerTelemetryData), UserDefaults-backed
 │   ├── ProcessMonitor.swift     # libproc: proc_listpids + PROC_PIDTASKALLINFO + rusage
 │   ├── NetworkProcessMonitor.swift  # spawns `nettop` and parses per-process bytes_in/out
 │   ├── TemperatureMonitor.swift # private IOHIDEventSystemClient: CPU/GPU/SOC thermal sensors
@@ -78,7 +79,7 @@ apps/macos/Sources/MacStats/
     ├── PaneKit.swift               # shared pane primitives: Motion (spring + reveal tokens), SlidingSegmented, PaneHeader, MetricCard, SparkShape, AreaSpark, DualAreaSpark, CenteredSpark, ScaleHelper
     └── Panes/
         ├── DashboardPane.swift     # at-a-glance card grid (cpu, mem, network, disk, battery, temperature) + top CPU processes
-        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Temperature / Fans + LeaderList
+        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Energy / Temperature / Fans + LeaderList
         └── ProcessesPane.swift     # full filterable / sortable process table
 
 apps/macos/Resources/
@@ -99,7 +100,7 @@ apps/web/                       # landing page (Vite + React + TypeScript + Tail
 
 Sampling is split into three tiers to keep idle cost low:
 
-- **Always-on, cheap**: CPU aggregate, memory + swap (sysctl), network aggregate counters (allocation-free `getifaddrs` walk, no per-interface structs), disk I/O rate (cached `IOBlockStorageDriver` services, 30 s re-enumeration + immediate refresh when a cached service dies; counters read via `CFDictionaryGetValue`, no dict bridging), thermal pressure (`ProcessInfo.thermalState`). Every tick. The 1 s loop sleeps with 100 ms tolerance so the kernel can coalesce timer wakeups.
+- **Always-on, cheap**: CPU aggregate, memory + swap (sysctl), network aggregate counters (allocation-free `getifaddrs` walk, no per-interface structs), disk I/O rate (cached `IOBlockStorageDriver` services, 30 s re-enumeration + immediate refresh when a cached service dies; counters read via `CFDictionaryGetValue`, no dict bridging), thermal pressure (`ProcessInfo.thermalState`). Every tick. Wall energy (one IORegistry read plus a small UserDefaults write) every 60 ticks, matching the driver's own update rate. The 1 s loop sleeps with 100 ms tolerance so the kernel can coalesce timer wakeups.
 - **Detail (popover + window), expensive**: battery (IOKit power source query), process list (iterating every PID + `proc_pidinfo` + rusage), per-volume capacity (`URL.resourceValues` XPC), temperature (IOHID event copy, read off the actor on a utility queue), CPU history series.
 - **Window detail (main window only)**: per-core CPU (`host_processor_info`), per-interface IPv4 / IPv6 (`inet_ntop`, fe80 skipped on raw bytes), Wi-Fi info (CoreWLAN), GPU stats (IOAccelerator copy), fan readings (SMC user client), SMART (`diskutil info -plist` spawn, hourly), public IP (HTTPS request), full history. The popover never shows these.
 
@@ -203,6 +204,15 @@ The sample produces aggregate `cpuCelsius`, `gpuCelsius`, `maxCelsius`, `sensorC
 Thermal pressure (`ProcessInfo.processInfo.thermalState`) is read every tick — it's a free property read and lives outside the detail tier. The dropdown / dashboard / temperature pane all show the pressure label colored by severity.
 
 On Intel Macs (or any system without IOHID temperature services), `services.isEmpty` is true and `Sample.hasReadings` is false; the menu bar item, dropdown section, sidebar entry, and dashboard card all hide themselves.
+
+### Wall energy per day
+
+Macs without a battery still run the `AppleSmartBattery` driver, and its `PowerTelemetryData` keeps `AccumulatedWallEnergyEstimate` (µWh) since boot. `EnergyMonitor` stores the last counter it read plus watt-hours per local day in UserDefaults (`energy.history`) and adds the difference every minute.
+
+- **Failed reads count as zero.** `SystemPowerInAccumulatorCount` (good seconds) lags `SystemLoadAccumulatorCount` (all seconds), mostly under load: on an M5 Pro, 57 of 60 reads land in a quiet minute and as few as 3 in a busy one. Energy is scaled by `elapsed / sampled`, minute by minute. Against the SMC DC-in sensor (`PDTR`), that lands within 2% in quiet minutes and 8–21% low in busy ones.
+- **App closed:** the counter keeps going, so the next launch adds the difference, spread over the days in proportion to time.
+- **Reboot:** the counter restarts, so everything since boot is added. Only what was used between the last read and the shutdown is lost.
+- **Hidden with a battery** (`BatteryInstalled`), where the counter stops describing the whole machine once it runs unplugged.
 
 ### `proc_pid_rusage` pointer shape
 

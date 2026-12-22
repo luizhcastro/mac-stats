@@ -58,6 +58,7 @@ apps/macos/Sources/MacStats/
 │   ├── WiFiMonitor.swift        # CoreWLAN: SSID, RSSI, channel/band/width, txRate
 │   ├── DiskMonitor.swift        # IOKit IOBlockStorageDriver + per-volume capacity + diskutil SMART
 │   ├── BatteryMonitor.swift     # IOPowerSources + AppleSmartBattery registry
+│   ├── EnergyMonitor.swift      # wall energy per day on Macs without a battery (AppleSmartBattery PowerTelemetryData), UserDefaults-backed
 │   ├── ProcessMonitor.swift     # libproc: proc_listpids + PROC_PIDTASKALLINFO + rusage
 │   ├── NetworkProcessMonitor.swift  # spawns `nettop` and parses per-process bytes_in/out
 │   ├── TemperatureMonitor.swift # private IOHIDEventSystemClient: CPU/GPU/SOC thermal sensors
@@ -74,7 +75,7 @@ apps/macos/Sources/MacStats/
     ├── PaneKit.swift               # shared pane primitives: PaneHeader, MetricCard, AreaSpark, DualAreaSpark, ScaleHelper
     └── Panes/
         ├── DashboardPane.swift     # at-a-glance card grid (cpu, mem, network, disk, battery, temperature) + top CPU processes
-        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Temperature / Fans + LeaderList
+        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Energy / Temperature / Fans + LeaderList
         └── ProcessesPane.swift     # full filterable / sortable process table
 
 apps/macos/Resources/
