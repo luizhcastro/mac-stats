@@ -16,6 +16,8 @@ final class ProcessMonitor {
         var energyImpact: Double
         var netInPerSec: Double = 0
         var netOutPerSec: Double = 0
+        /// Share of its CPU time spent on the fastest cores, 0...1.
+        var fastCoreShare: Double = 0
 
         var pid: Int32 { id }
     }
@@ -25,6 +27,8 @@ final class ProcessMonitor {
         var diskRead: UInt64
         var diskWritten: UInt64
         var wakeups: UInt64
+        var coreTime: UInt64
+        var fastCoreTime: UInt64
         var tick: UInt64
         var name: String
         var nameLower: String
@@ -61,9 +65,9 @@ final class ProcessMonitor {
     private var pidBuf: [Int32] = []
     private var trackEnergy = false
     private let coreCount = Double(max(1, Int(Foundation.ProcessInfo.processInfo.activeProcessorCount)))
-    private let rusageBufferSize = max(MemoryLayout<rusage_info_v2>.size, 4096)
+    private let rusageBufferSize = max(MemoryLayout<rusage_info_v6>.size, 4096)
     private let rusageBuffer = UnsafeMutableRawPointer.allocate(
-        byteCount: max(MemoryLayout<rusage_info_v2>.size, 4096),
+        byteCount: max(MemoryLayout<rusage_info_v6>.size, 4096),
         alignment: 16
     )
 
@@ -107,9 +111,13 @@ final class ProcessMonitor {
             var diskRead: UInt64 = 0
             var diskWritten: UInt64 = 0
             var wakeups: UInt64 = 0
+            var coreTime: UInt64 = 0
+            var fastCoreTime: UInt64 = 0
             if let usage = rusageInfo(pid: pid) {
                 diskRead = usage.ri_diskio_bytesread
                 diskWritten = usage.ri_diskio_byteswritten
+                coreTime = usage.ri_user_time &+ usage.ri_system_time
+                fastCoreTime = usage.ri_user_ptime &+ usage.ri_system_ptime
                 if trackEnergy {
                     wakeups = usage.ri_pkg_idle_wkups &+ usage.ri_interrupt_wkups
                 }
@@ -119,6 +127,7 @@ final class ProcessMonitor {
             var readRate = 0.0
             var writeRate = 0.0
             var wakeupsRate = 0.0
+            var fastCoreShare = 0.0
             let priorIndex = prior.index(forKey: identity)
             var cachedName: String?
             var cachedNameLower: String?
@@ -126,6 +135,10 @@ final class ProcessMonitor {
                 let p = prior.values[priorIndex]
                 cachedName = p.name
                 cachedNameLower = p.nameLower
+                if let spent = SamplingMath.delta(current: coreTime, previous: p.coreTime), spent > 0,
+                   let fast = SamplingMath.delta(current: fastCoreTime, previous: p.fastCoreTime) {
+                    fastCoreShare = min(1, Double(fast) / Double(spent))
+                }
                 if dt > 0 {
                     if let deltaTicks = SamplingMath.delta(current: cpuTicks, previous: p.cpuTicks) {
                         let deltaCpu = Double(deltaTicks) * Self.nsPerMachTick / 1_000_000_000.0
@@ -137,6 +150,11 @@ final class ProcessMonitor {
                         wakeupsRate = SamplingMath.rate(current: wakeups, previous: p.wakeups, dt: dt)
                     }
                 }
+            } else if let lastSampleTime, dt > 0,
+                      Double(identity.startSeconds) + Double(identity.startMicroseconds) / 1_000_000 >= lastSampleTime.timeIntervalSince1970 {
+                // Started after the last sample, so all of its time counts.
+                cpuPct = Double(cpuTicks) * Self.nsPerMachTick / 1_000_000_000.0 / dt * 100 / coreCount
+                if coreTime > 0 { fastCoreShare = min(1, Double(fastCoreTime) / Double(coreTime)) }
             }
 
             let name = cachedName ?? processName(pid: pid, info: info)
@@ -147,6 +165,8 @@ final class ProcessMonitor {
                 prior.values[priorIndex].diskRead = diskRead
                 prior.values[priorIndex].diskWritten = diskWritten
                 prior.values[priorIndex].wakeups = wakeups
+                prior.values[priorIndex].coreTime = coreTime
+                prior.values[priorIndex].fastCoreTime = fastCoreTime
                 prior.values[priorIndex].tick = currentTick
             } else {
                 prior[identity] = Prior(
@@ -154,6 +174,8 @@ final class ProcessMonitor {
                     diskRead: diskRead,
                     diskWritten: diskWritten,
                     wakeups: wakeups,
+                    coreTime: coreTime,
+                    fastCoreTime: fastCoreTime,
                     tick: currentTick,
                     name: name,
                     nameLower: nameLower
@@ -175,7 +197,8 @@ final class ProcessMonitor {
                 diskReadPerSec: max(0, readRate),
                 diskWritePerSec: max(0, writeRate),
                 wakeupsPerSec: wakeupsClamped,
-                energyImpact: energyImpact
+                energyImpact: energyImpact,
+                fastCoreShare: fastCoreShare
             ))
         }
 
@@ -217,11 +240,11 @@ final class ProcessMonitor {
         return info
     }
 
-    private func rusageInfo(pid: Int32) -> rusage_info_v2? {
+    private func rusageInfo(pid: Int32) -> rusage_info_v6? {
         let casted = UnsafeMutablePointer<rusage_info_t?>(OpaquePointer(rusageBuffer))
-        let ret = proc_pid_rusage(pid, RUSAGE_INFO_V2, casted)
+        let ret = proc_pid_rusage(pid, RUSAGE_INFO_V6, casted)
         guard ret == 0 else { return nil }
-        return rusageBuffer.assumingMemoryBound(to: rusage_info_v2.self).pointee
+        return rusageBuffer.assumingMemoryBound(to: rusage_info_v6.self).pointee
     }
 
     private func processName(pid: Int32, info: proc_taskallinfo) -> String {

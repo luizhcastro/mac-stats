@@ -30,8 +30,9 @@ struct ProcessLeaders: Sendable {
     var disk: [ProcessMonitor.ProcStat]
     var network: [NetworkProcessMonitor.ProcStat]
     var energy: [ProcessMonitor.ProcStat]
+    var coreTiers: [CoreTier]
 
-    static let empty = ProcessLeaders(cpu: [], memory: [], disk: [], network: [], energy: [])
+    static let empty = ProcessLeaders(cpu: [], memory: [], disk: [], network: [], energy: [], coreTiers: [])
 }
 
 enum HistoryRange: String, Sendable, CaseIterable, Identifiable {
@@ -403,6 +404,8 @@ private actor StatsSampler {
     private var publicIPInFlight = false
     private var lastWiFi = WiFiInfo.empty
     private static let publicIPTTL: TimeInterval = 600
+    /// Core loads since the last process sample.
+    private var coreSamples: [[CoreUsage]] = []
 
     init() {
         _ = cpuMonitor.sample()
@@ -458,7 +461,8 @@ private actor StatsSampler {
         // detail: popover-level data (battery, temperature, process leaders,
         // root volume). windowDetail: everything only the main window shows.
         let windowDetail = detailSamplingEnabled && windowDetailEnabled
-        let cpu = cpuMonitor.sample(includeCores: windowDetail)
+        let cpu = cpuMonitor.sample(includeCores: detailSamplingEnabled)
+        if detailSamplingEnabled { coreSamples.append(cpu.cores) }
         let memory = memoryMonitor.sample()
         let network = networkMonitor.sample(includeInterfaceDetail: windowDetail)
         let disk = diskMonitor.sample(
@@ -543,6 +547,7 @@ private actor StatsSampler {
                 limit: 8,
                 trackEnergy: energyTrackingEnabled
             )
+            coreSamples.removeAll(keepingCapacity: true)
             processGeneration &+= 1
         }
 
@@ -718,7 +723,10 @@ private actor StatsSampler {
                 ($0.bytesInPerSec + $0.bytesOutPerSec) > ($1.bytesInPerSec + $1.bytesOutPerSec)
             }
         }
-        return ProcessLeaders(cpu: cpu, memory: mem, disk: dsk, network: net, energy: nrg)
+        return ProcessLeaders(
+            cpu: cpu, memory: mem, disk: dsk, network: net, energy: nrg,
+            coreTiers: CoreTier.tiers(coreSamples: coreSamples, processes: processes, limit: 3)
+        )
     }
 
     private static func topKInsert<T>(

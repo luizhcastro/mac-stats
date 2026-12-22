@@ -53,6 +53,7 @@ apps/macos/Sources/MacStats/
 ├── ProcessKill.swift            # confirm-and-kill helper used by leader rows
 ├── Monitors/                    # stateless-ish samplers, one per hardware domain
 │   ├── CPUMonitor.swift         # aggregate host_statistics + per-core host_processor_info + getloadavg
+│   ├── CoreTier.swift           # which apps used each kind of core, built from CoreUsage + ProcStat
 │   ├── MemoryMonitor.swift      # host_statistics64 HOST_VM_INFO64 + vm.swapusage + swap-in/out rates
 │   ├── NetworkMonitor.swift     # getifaddrs + if_data; per-iface IPs gated to detail tier
 │   ├── WiFiMonitor.swift        # CoreWLAN: SSID, RSSI, channel/band/width, txRate
@@ -174,20 +175,20 @@ On Intel Macs (or any system without IOHID temperature services), `services.isEm
 
 ### `proc_pid_rusage` pointer shape
 
-Darwin headers declare `typedef void *rusage_info_t;` and `int proc_pid_rusage(int, int, rusage_info_t *)`. The `rusage_info_t *` is misleading — the kernel writes struct data **directly** to the passed pointer, not through double indirection. The struct is `rusage_info_v2`.
+Darwin headers declare `typedef void *rusage_info_t;` and `int proc_pid_rusage(int, int, rusage_info_t *)`. The `rusage_info_t *` is misleading — the kernel writes struct data **directly** to the passed pointer, not through double indirection. The struct is `rusage_info_v6` (macOS 13+).
 
-In Swift this imports as `UnsafeMutablePointer<rusage_info_t?>`. Passing `&someStruct` naively causes the kernel to overrun the stack (`__stack_chk_fail` / SIGABRT) because the kernel writes ~144 bytes starting at the "pointer variable" rather than at the struct.
+In Swift this imports as `UnsafeMutablePointer<rusage_info_t?>`. Passing `&someStruct` naively causes the kernel to overrun the stack (`__stack_chk_fail` / SIGABRT) because the kernel writes ~460 bytes starting at the "pointer variable" rather than at the struct.
 
 `ProcessMonitor` allocates the buffer **once** in the initializer (`rusageBuffer`) and reuses it for every PID each tick, rather than allocating per call:
 
 ```swift
 private let rusageBuffer = UnsafeMutableRawPointer.allocate(
-    byteCount: max(MemoryLayout<rusage_info_v2>.size, 4096),
+    byteCount: max(MemoryLayout<rusage_info_v6>.size, 4096),
     alignment: 16
 )
 
 let casted = UnsafeMutablePointer<rusage_info_t?>(OpaquePointer(rusageBuffer))
-let ret = proc_pid_rusage(pid, RUSAGE_INFO_V2, casted)
+let ret = proc_pid_rusage(pid, RUSAGE_INFO_V6, casted)
 ```
 
 The `OpaquePointer` cast is load-bearing. Keep both the single shared heap buffer and the cast if you refactor.

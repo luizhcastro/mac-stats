@@ -123,6 +123,18 @@ struct MenuBarContentView: View {
             .monospacedDigit()
             Sparkline(values: stats.cpuHistory, max: 100)
                 .frame(height: 28)
+            // Collapsed by default: with it open, the dropdown can outgrow a small screen.
+            PopoverSection("cores", expandedByDefault: false) {
+                HStack {
+                    Text("Cores").fontWeight(.medium)
+                    Spacer()
+                    Text("\(ProcessInfo.processInfo.activeProcessorCount)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            } detail: {
+                CoreMap(cores: stats.cpu.cores, tiers: stats.processLeaders.coreTiers)
+            }
         }
     }
 
