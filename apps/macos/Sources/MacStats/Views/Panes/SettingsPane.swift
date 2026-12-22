@@ -8,13 +8,17 @@ struct SettingsPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PaneHeader(title: "Settings", subtitle: "Menu bar, Dock, updates and privacy")
+                PaneHeader(title: "Settings", subtitle: "Menu bar, dropdown, Dock, updates and privacy")
 
                 MetricCard(title: "Menu bar", icon: "menubar.rectangle") {
                     MenuBarPrefsView(prefs: prefs)
                     Text("Pick which metrics show in the menu bar. \"App icon\" adds a plain MacStats icon you can click to open this dropdown, so you can keep the bar clean.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                MetricCard(title: "Dropdown", icon: "rectangle.topthird.inset.filled") {
+                    DropdownPrefsView(prefs: prefs)
                 }
 
                 MetricCard(title: "Dock", icon: "dock.rectangle") {

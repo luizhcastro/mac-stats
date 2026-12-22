@@ -9,6 +9,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case disk
     case network
     case battery
+    case energy
     case temperature
     case fans
     case sound
@@ -26,6 +27,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .disk:        return "Disk"
         case .network:     return "Network"
         case .battery:     return "Battery"
+        case .energy:      return "Energy"
         case .temperature: return "Temperature"
         case .fans:        return "Fans"
         case .sound:       return "Sound"
@@ -43,6 +45,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .disk:        return "internaldrive"
         case .network:     return "network"
         case .battery:     return "battery.100"
+        case .energy:      return "bolt"
         case .temperature: return "thermometer"
         case .fans:        return "fanblades"
         case .sound:       return "speaker.wave.2"
@@ -57,6 +60,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 private struct SidebarAvailability: Equatable {
     var gpu = false
     var battery = false
+    var energy = false
     var temperature = false
     var fans = false
 
@@ -65,6 +69,7 @@ private struct SidebarAvailability: Equatable {
     init(_ snap: SystemSnapshot) {
         gpu = snap.gpu.hasReadings
         battery = snap.battery.hasBattery
+        energy = snap.energy.hasReadings
         temperature = snap.temperature.hasReadings
         fans = snap.fans.supported
     }
@@ -93,6 +98,9 @@ struct MainWindowView: View {
                     sidebarRow(.network)
                     if available.battery {
                         sidebarRow(.battery)
+                    }
+                    if available.energy {
+                        sidebarRow(.energy)
                     }
                     if available.temperature {
                         sidebarRow(.temperature)
@@ -147,6 +155,7 @@ struct MainWindowView: View {
         case .disk:      DiskPane(stats: stats)
         case .network:   NetworkPane(stats: stats)
         case .battery:   BatteryPane(stats: stats)
+        case .energy:    EnergyPane(stats: stats)
         case .temperature: TemperaturePane(stats: stats)
         case .fans:      FansPane(stats: stats)
         case .processes: ProcessesPane(stats: stats)
