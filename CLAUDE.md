@@ -61,6 +61,7 @@ apps/macos/Sources/MacStats/
 │   ├── WiFiMonitor.swift        # CoreWLAN: SSID, RSSI, channel/band/width, txRate
 │   ├── DiskMonitor.swift        # IOKit IOBlockStorageDriver + per-volume capacity + diskutil SMART
 │   ├── BatteryMonitor.swift     # IOPowerSources + AppleSmartBattery registry
+│   ├── EnergyMonitor.swift      # wall energy per day on Macs without a battery (AppleSmartBattery PowerTelemetryData), UserDefaults-backed
 │   ├── ProcessMonitor.swift     # libproc: proc_listpids + PROC_PIDTASKALLINFO + rusage
 │   ├── NetworkProcessMonitor.swift  # spawns `nettop` and parses per-process bytes_in/out
 │   ├── TemperatureMonitor.swift # private IOHIDEventSystemClient: CPU/GPU/SOC thermal sensors
@@ -73,12 +74,13 @@ apps/macos/Sources/MacStats/
     ├── MenuBarContentView.swift    # dropdown / popover content (header + collapsible PopoverSections + quit); expanded state in `popover.expanded.<key>`, host uses `sizingOptions = .preferredContentSize` so toggling resizes the popover. Menu bar prefs live only in Settings.
     ├── MenuBarPrefsView.swift      # 3-col grid of checkboxes for which metrics show in bar
     ├── TopProcessesView.swift      # tabbed top processes (CPU/RAM/Disk/Network/Energy)
+    ├── EnergyVerdict.swift         # low / moderate / high energy use on a fridge-based kWh-a-month scale (dropdown section + Energy pane)
     ├── MixerView.swift             # per-app volume rows (popover "Sound" section) + SoundPane (sidebar)
     ├── MainWindowView.swift        # sidebar nav (Overview / Hardware / Activity)
     ├── PaneKit.swift               # shared pane primitives: Motion (spring + reveal tokens), SlidingSegmented, PaneHeader, MetricCard, SparkShape, AreaSpark, DualAreaSpark, CenteredSpark, ScaleHelper
     └── Panes/
         ├── DashboardPane.swift     # at-a-glance card grid (cpu, mem, network, disk, battery, temperature) + top CPU processes
-        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Temperature / Fans + LeaderList
+        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Energy / Temperature / Fans + LeaderList
         └── ProcessesPane.swift     # full filterable / sortable process table
 
 apps/macos/Resources/
@@ -99,7 +101,7 @@ apps/web/                       # landing page (Vite + React + TypeScript + Tail
 
 Sampling is split into three tiers to keep idle cost low:
 
-- **Always-on, cheap**: CPU aggregate, memory + swap (sysctl), network aggregate counters (allocation-free `getifaddrs` walk, no per-interface structs), disk I/O rate (cached `IOBlockStorageDriver` services, 30 s re-enumeration + immediate refresh when a cached service dies; counters read via `CFDictionaryGetValue`, no dict bridging), thermal pressure (`ProcessInfo.thermalState`). Every tick. The 1 s loop sleeps with 100 ms tolerance so the kernel can coalesce timer wakeups.
+- **Always-on, cheap**: CPU aggregate, memory + swap (sysctl), network aggregate counters (allocation-free `getifaddrs` walk, no per-interface structs), disk I/O rate (cached `IOBlockStorageDriver` services, 30 s re-enumeration + immediate refresh when a cached service dies; counters read via `CFDictionaryGetValue`, no dict bridging), thermal pressure (`ProcessInfo.thermalState`). Every tick. Wall energy (one IORegistry read plus a small UserDefaults write) every 60 ticks, matching the driver's own update rate. The 1 s loop sleeps with 100 ms tolerance so the kernel can coalesce timer wakeups.
 - **Detail (popover + window), expensive**: battery (IOKit power source query), process list (iterating every PID + `proc_pidinfo` + rusage), per-volume capacity (`URL.resourceValues` XPC), temperature (IOHID event copy, read off the actor on a utility queue), CPU history series.
 - **Window detail (main window only)**: per-core CPU (`host_processor_info`), per-interface IPv4 / IPv6 (`inet_ntop`, fe80 skipped on raw bytes), Wi-Fi info (CoreWLAN), GPU stats (IOAccelerator copy), fan readings (SMC user client), SMART (`diskutil info -plist` spawn, hourly), public IP (HTTPS request), full history. The popover never shows these.
 
@@ -127,7 +129,7 @@ When the popover opens, `setDetailSamplingEnabled(true)` also calls `refresh(for
 
 ### Menu bar rendering
 
-- **One `NSStatusItem` per metric** (CPU, Temperature, RAM, Disk, Network, plus `appIcon` — six total `BarMetric` cases; `appIcon` draws a single-colour version of the icon in SwiftUI: its superellipse tile filled in the default foreground with the three rings and centre dot cut out, so it follows the menu bar's light/dark appearance like the text items; issue #13). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
+- **One `NSStatusItem` per metric** (CPU, Temperature, RAM, Disk, Network, Energy, plus `appIcon` — seven total `BarMetric` cases; Energy shows the last minute's average watts and is offered only where `EnergyMonitor.isSupported`; `appIcon` draws a single-colour version of the icon in SwiftUI: its superellipse tile filled in the default foreground with the three rings and centre dot cut out, so it follows the menu bar's light/dark appearance like the text items; issue #13). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
 - All items are **created once at launch** and toggled via `item.isVisible` when the user checks/unchecks a metric. Recreating items on every toggle turned out to be flaky (items occasionally failed to reappear).
 - Items share **one `NSPopover`** (`behavior = .transient`, native open/close animation). Clicking any item's button opens the popover anchored to that button, and the clicked `BarMetric` is passed down as `MenuBarContentView.focus` so the Top Processes tab starts on that metric (temperature falls back to CPU — there is no temperature tab). Clicking a *different* item while the popover is open re-anchors it (close + reopen on the next runloop hop, with a retain held across the swap so `nettop` isn't killed and respawned; the close skips its animation via a temporary `animates = false` so it finishes before the reopen, which still animates).
 - Popover closes on outside click via a **global `NSEvent.addGlobalMonitorForEvents`** monitor for `leftMouseDown`/`rightMouseDown`. `.transient` alone is unreliable, especially when items get hidden.
@@ -203,6 +205,17 @@ The sample produces aggregate `cpuCelsius`, `gpuCelsius`, `maxCelsius`, `sensorC
 Thermal pressure (`ProcessInfo.processInfo.thermalState`) is read every tick — it's a free property read and lives outside the detail tier. The dropdown / dashboard / temperature pane all show the pressure label colored by severity.
 
 On Intel Macs (or any system without IOHID temperature services), `services.isEmpty` is true and `Sample.hasReadings` is false; the menu bar item, dropdown section, sidebar entry, and dashboard card all hide themselves.
+
+### Wall energy per day
+
+Macs without a battery still run the `AppleSmartBattery` driver, and its `PowerTelemetryData` keeps `AccumulatedWallEnergyEstimate` (µWh) since boot. `EnergyMonitor` stores the last counter it read plus watt-hours per local day in UserDefaults (`energy.history`) and adds the difference every minute.
+
+- **Failed reads count as zero.** `SystemPowerInAccumulatorCount` (good seconds) lags `SystemLoadAccumulatorCount` (all seconds), mostly under load: on an M5 Pro, 57 of 60 reads land in a quiet minute and as few as 3 in a busy one. Energy is scaled by `awake / sampled`, minute by minute. Against the SMC DC-in sensor (`PDTR`), that lands within 2% in quiet minutes and 8–21% low in busy ones.
+- **Asleep:** the driver's seconds include sleep (11.4 days counted against 10.5 awake on that Mac), so the time asleep is subtracted before scaling. Otherwise it would be filled in with the awake average. Right after waking, the driver may not have counted the sleep yet, so awake time can drop: the stored value never goes down, or the next read would bill the whole sleep.
+- **Is it a lot?** `EnergyVerdict` projects the long-run average (recorded full days or since boot, whichever is longer, at least a day) to kWh a month and places it between a one-door fridge (25) and a two-door frost-free one (57), Eletrobras figures published by Idec. The last minute never changes the level, because bursts barely move the bill.
+- **App closed:** the counter keeps going, so the next launch adds the difference, spread over the days in proportion to time.
+- **Reboot:** the counter restarts, so everything since boot is added. Only what was used between the last read and the shutdown is lost.
+- **Hidden with a battery** (`BatteryInstalled`), where the counter stops describing the whole machine once it runs unplugged.
 
 ### `proc_pid_rusage` pointer shape
 
