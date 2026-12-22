@@ -30,6 +30,10 @@ struct MenuBarContentView: View {
                 Divider()
                 batterySection
             }
+            if stats.energy.hasReadings {
+                Divider()
+                energySection
+            }
             if #available(macOS 14.4, *) {
                 Divider()
                 SoundSection()
@@ -269,6 +273,28 @@ struct MenuBarContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private var energySection: some View {
+        PopoverSection("energy", expandedByDefault: false) {
+            HStack {
+                Label("Energy", systemImage: "bolt")
+                    .font(.headline)
+                    .fixedSize()
+                Spacer()
+                Text(stats.energy.watts.map { String(format: "%.0f W", $0) } ?? "-- W")
+                    .monospacedDigit()
+            }
+        } detail: {
+            HStack(spacing: 10) {
+                Text("today \(Fmt.kilowattHours(stats.energy.days.last?.wattHours ?? 0))")
+                Text("\(EnergyMonitor.visibleDays) days \(Fmt.kilowattHours(stats.energy.totalWattHours))")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            EnergyBars(days: stats.energy.days, height: 36, hovered: .constant(nil))
         }
     }
 

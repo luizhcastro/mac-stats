@@ -122,7 +122,7 @@ When the popover opens, `setDetailSamplingEnabled(true)` also calls `refresh(for
 
 ### Menu bar rendering
 
-- **One `NSStatusItem` per metric** (CPU, Temperature, RAM, Disk, Network — five total `BarMetric` cases). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
+- **One `NSStatusItem` per metric** (CPU, Temperature, RAM, Disk, Network, Energy, plus `appIcon` — seven total `BarMetric` cases; Energy shows the last minute's average watts and is offered only where `EnergyMonitor.isSupported`). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
 - All items are **created once at launch** and toggled via `item.isVisible` when the user checks/unchecks a metric. Recreating items on every toggle turned out to be flaky (items occasionally failed to reappear).
 - Items share **one `NSPopover`** (`behavior = .transient`, no animation). Clicking any item's button opens the popover anchored to that button.
 - Popover closes on outside click via a **global `NSEvent.addGlobalMonitorForEvents`** monitor for `leftMouseDown`/`rightMouseDown`. `.transient` alone is unreliable, especially when items get hidden.

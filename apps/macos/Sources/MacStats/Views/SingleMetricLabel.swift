@@ -39,6 +39,8 @@ struct SingleMetricLabel: View {
             return compactShort(snapshot.disk.readPerSec + snapshot.disk.writePerSec)
         case .network:
             return compactShort(snapshot.network.bytesInPerSec + snapshot.network.bytesOutPerSec)
+        case .energy:
+            return snapshot.energy.watts.map { String(format: "%dW", Int($0.rounded())) } ?? "--W"
         case .appIcon:
             return ""
         }
@@ -62,6 +64,7 @@ struct SingleMetricLabel: View {
         case .ram: return 32
         case .disk: return 36
         case .network: return 36
+        case .energy: return 32
         case .appIcon: return 18
         }
     }

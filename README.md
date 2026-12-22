@@ -20,7 +20,7 @@ Activity Monitor is heavy and buried in `/Applications/Utilities`; iStat Menus i
 
 ## What it does
 
-- **Menu bar** — pick any of CPU %, temperature, RAM, disk I/O and network rate. Each one is its own status item, so macOS hides them one by one when the bar gets crowded. Prefer a clean bar? Turn on the plain app icon and drop every metric.
+- **Menu bar** — pick any of CPU %, temperature, RAM, disk I/O, network rate and, on Macs without a battery, the watts drawn from the outlet. Each one is its own status item, so macOS hides them one by one when the bar gets crowded. Prefer a clean bar? Turn on the plain app icon and drop every metric.
 - **Dropdown** — live readouts per domain plus the top processes by CPU / RAM / Disk / Network / Energy. Clicking an icon opens the list already on that metric's tab.
 - **Main window** — Overview, CPU, GPU, Memory, Disk, Network, Battery, Temperature, Fans and a filterable process table, each chart with a `1m / 1h / 24h` switcher.
 - **Energy history** — on Macs without a battery, kWh drawn from the outlet per day for the last 30 days. It starts recording when you install it; the days stay on your Mac.

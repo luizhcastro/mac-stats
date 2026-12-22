@@ -519,7 +519,7 @@ struct EnergyPane: View {
                 PaneHeader(title: "Energy", subtitle: "Drawn from the outlet, as estimated by macOS")
                 MetricCard(title: "Last \(EnergyMonitor.visibleDays) days", icon: "bolt") {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(Fmt.kilowattHours(total))
+                        Text(Fmt.kilowattHours(stats.energy.totalWattHours))
                             .font(.system(size: 36, weight: .semibold))
                             .monospacedDigit()
                         Spacer()
@@ -554,10 +554,6 @@ struct EnergyPane: View {
         }
     }
 
-    private var total: Double {
-        stats.energy.days.reduce(0) { $0 + ($1.wattHours ?? 0) }
-    }
-
     /// The hovered day, or today.
     private var dayCaption: String {
         guard let day = stats.energy.days.first(where: { $0.date == hovered }) ?? stats.energy.days.last else { return "" }
@@ -566,7 +562,7 @@ struct EnergyPane: View {
     }
 
     private var recordingCaption: String? {
-        if total == 0 { return "Recording started. The first bar takes about a minute." }
+        if stats.energy.totalWattHours == 0 { return "Recording started. The first bar takes about a minute." }
         return stats.energy.recordingSince.map { "Recording since \(Self.format($0))" }
     }
 
@@ -575,11 +571,10 @@ struct EnergyPane: View {
     }
 }
 
-private struct EnergyBars: View {
+struct EnergyBars: View {
     let days: [EnergyMonitor.Day]
+    var height: CGFloat = 120
     @Binding var hovered: Date?
-
-    private static let height: CGFloat = 120
 
     var body: some View {
         let peak = max(days.compactMap(\.wattHours).max() ?? 0, 1)
@@ -590,9 +585,9 @@ private struct EnergyBars: View {
                         .fill(Color.orange)
                         .opacity(hovered == nil || hovered == day.date ? 1 : 0.4)
                         .frame(maxWidth: 24)
-                        .frame(height: day.wattHours.map { max(2, Self.height * $0 / peak) } ?? 0)
+                        .frame(height: day.wattHours.map { max(2, height * $0 / peak) } ?? 0)
                         .frame(maxWidth: .infinity)
-                        .frame(height: Self.height, alignment: .bottom)
+                        .frame(height: height, alignment: .bottom)
                         .contentShape(Rectangle())
                         .onHover { inside in
                             if inside {

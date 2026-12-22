@@ -15,7 +15,7 @@ struct MenuBarPrefsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-                ForEach(BarMetric.allCases) { metric in
+                ForEach(BarMetric.available) { metric in
                     Toggle(isOn: Binding(
                         get: { prefs.isSelected(metric) },
                         set: { _ in prefs.toggle(metric) }

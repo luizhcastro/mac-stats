@@ -15,11 +15,15 @@ final class EnergyMonitor {
         var days: [Day]
         /// nil when recording started before `days` or hasn't produced a day yet.
         var recordingSince: Date?
+        /// Average of the last minute; nil until the first one completes.
+        var watts: Double?
         var bootWattHours: Double
         var bootAverageWatts: Double
         var hasReadings: Bool
 
-        static let empty = Sample(days: [], recordingSince: nil, bootWattHours: 0, bootAverageWatts: 0, hasReadings: false)
+        var totalWattHours: Double { days.reduce(0) { $0 + ($1.wattHours ?? 0) } }
+
+        static let empty = Sample(days: [], recordingSince: nil, watts: nil, bootWattHours: 0, bootAverageWatts: 0, hasReadings: false)
     }
 
     private struct Counter: Codable {
@@ -30,11 +34,13 @@ final class EnergyMonitor {
 
         static let zero = Counter(microwattHours: 0, sampledSeconds: 0, elapsedSeconds: 0)
 
-        /// Fills the failed reads in with the average of the good ones.
-        var wattHours: Double {
+        /// Average of the good reads, which stands in for the failed ones.
+        var averageWatts: Double {
             guard sampledSeconds > 0 else { return 0 }
-            return Double(microwattHours) / 1e6 * Double(elapsedSeconds) / Double(sampledSeconds)
+            return Double(microwattHours) / 1e6 * 3600 / Double(sampledSeconds)
         }
+
+        var wattHours: Double { averageWatts * Double(elapsedSeconds) / 3600 }
 
         func since(_ previous: Counter) -> Counter? {
             guard let energy = SamplingMath.delta(current: microwattHours, previous: previous.microwattHours),
@@ -52,14 +58,17 @@ final class EnergyMonitor {
         var days: [String: Double]
     }
 
+    static let isSupported = readCounter() != nil
     static let visibleDays = 30
     private static let defaultsKey = "energy.history"
 
     private var record: Record? = UserDefaults.standard.data(forKey: EnergyMonitor.defaultsKey)
         .flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
 
+    private var watts: Double?
+
     func sample() -> Sample {
-        guard let counter = readCounter() else { return .empty }
+        guard let counter = Self.readCounter() else { return .empty }
         let now = Date()
         update(with: counter, at: now)
 
@@ -74,8 +83,9 @@ final class EnergyMonitor {
         return Sample(
             days: days,
             recordingSince: days.first { Self.key(for: $0.date) == recorded.keys.min() }?.date,
+            watts: watts,
             bootWattHours: counter.wattHours,
-            bootAverageWatts: counter.wattHours / (Double(counter.elapsedSeconds) / 3600),
+            bootAverageWatts: counter.averageWatts,
             hasReadings: true
         )
     }
@@ -95,6 +105,8 @@ final class EnergyMonitor {
         }
         // The driver publishes about once a minute; wait for a window with good reads.
         guard used.sampledSeconds > 0 else { return }
+        // A window that covers time with the app closed says nothing about now.
+        watts = used.elapsedSeconds < 300 ? used.averageWatts : nil
 
         var days = previous.days
         for part in Self.split(used.wattHours, from: rebooted ? boot : previous.readAt, to: now, calendar: .current) {
@@ -139,7 +151,7 @@ final class EnergyMonitor {
         return Date(timeIntervalSince1970: TimeInterval(time.tv_sec))
     }
 
-    private func readCounter() -> Counter? {
+    private static func readCounter() -> Counter? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
