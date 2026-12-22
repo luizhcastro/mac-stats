@@ -125,7 +125,7 @@ When the popover opens, `setDetailSamplingEnabled(true)` also calls `refresh(for
 - All items are **created once at launch** and toggled via `item.isVisible` when the user checks/unchecks a metric. Recreating items on every toggle turned out to be flaky (items occasionally failed to reappear).
 - Items share **one `NSPopover`** (`behavior = .transient`, no animation). Clicking any item's button opens the popover anchored to that button: a metric shows only its own section plus its top processes, `appIcon` shows every section.
 - Popover closes on outside click via a **global `NSEvent.addGlobalMonitorForEvents`** monitor for `leftMouseDown`/`rightMouseDown`. `.transient` alone is unreliable, especially when items get hidden.
-- Menu bar label is the icon followed by the value in `Font.system(size: 13, weight: .medium).monospacedDigit()`, with compact integer-only suffixes (`99%`, `11G`, `512K`, `3M`, `65°`). A hidden copy of the metric's widest text reserves the width, so items don't shift as digits change.
+- Menu bar label is the icon followed by the value in `Font.system(size: 13, weight: .medium).monospacedDigit()`, with compact integer-only suffixes (`99%`, `11GB`, `512K`, `3M`, `65°`). Each item reserves the width of a typical value and right-aligns the text in it, so items don't shift as digits change and the gaps between them stay equal. A longer value (`100%`) widens its item through `StatusBarController.fitLength`.
 
 ### Freezing the menu bar while the popover is open
 

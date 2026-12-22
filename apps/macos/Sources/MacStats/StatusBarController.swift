@@ -72,15 +72,20 @@ final class StatusBarController {
                 host.heightAnchor.constraint(equalToConstant: NSStatusBar.system.thickness)
             ])
 
-            host.layoutSubtreeIfNeeded()
-            let fitting = max(host.intrinsicContentSize.width, host.fittingSize.width)
-            item.length = fitting
+            Self.fitLength(of: item)
 
             button.target = self
             button.action = #selector(statusItemClicked(_:))
 
             statusItems[metric] = item
         }
+    }
+
+    private static func fitLength(of item: NSStatusItem) {
+        guard let host = item.button?.subviews.first else { return }
+        host.layoutSubtreeIfNeeded()
+        let fitting = max(host.intrinsicContentSize.width, host.fittingSize.width)
+        if item.length != fitting { item.length = fitting }
     }
 
     private func applyVisibility() {
@@ -97,7 +102,13 @@ final class StatusBarController {
         for metric in snapshot.selected where metric != .appIcon {
             guard let model = labelModels[metric] else { continue }
             let text = SingleMetricLabel.text(for: metric, in: snap)
-            if model.text != text { model.text = text }
+            guard model.text != text else { continue }
+            let resized = model.text.count != text.count
+            model.text = text
+            if resized, let item = statusItems[metric] {
+                // SwiftUI lays the new text out on the next runloop pass.
+                DispatchQueue.main.async { Self.fitLength(of: item) }
+            }
         }
     }
 

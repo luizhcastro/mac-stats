@@ -16,7 +16,7 @@ struct SingleMetricLabel: View {
         if metric == .appIcon {
             AppIconLabel()
         } else {
-            SingleMetricLabelContent(text: model.text, icon: metric.icon, widest: widest)
+            SingleMetricLabelContent(text: model.text, icon: metric.icon, slot: slot)
                 .equatable()
         }
     }
@@ -34,7 +34,7 @@ struct SingleMetricLabel: View {
             return "--°"
         case .ram:
             let gb = Double(snapshot.memory.usedBytes) / 1_073_741_824.0
-            return String(format: "%dG", Int(gb.rounded()))
+            return String(format: "%dGB", Int(gb.rounded()))
         case .disk:
             return compactShort(snapshot.disk.readPerSec + snapshot.disk.writePerSec)
         case .network:
@@ -55,13 +55,14 @@ struct SingleMetricLabel: View {
         return String(format: "%.0fG", bps / 1024 / 1024 / 1024)
     }
 
-    /// Longest text the metric can show. It reserves the item's width, so the
-    /// menu bar doesn't shift when a value gains a digit.
-    private var widest: String {
+    /// Text whose width the item always reserves, so the menu bar doesn't shift
+    /// as digits change. Two digits where "100" is rare: a wider slot would
+    /// leave those items looking spaced apart from the rest.
+    private var slot: String {
         switch metric {
-        case .cpu: return "100%"
-        case .temperature: return "100°"
-        case .ram: return "\(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)G"
+        case .cpu: return "99%"
+        case .temperature: return "99°"
+        case .ram: return "\(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)GB"
         case .disk, .network: return "999M"
         case .appIcon: return ""
         }
@@ -114,7 +115,7 @@ private struct AppIconLabel: View {
 private struct SingleMetricLabelContent: View, Equatable {
     let text: String
     let icon: String
-    let widest: String
+    let slot: String
 
     // 13 pt is the menu bar's own text size.
     private static let valueFont = Font.system(size: 13, weight: .medium).monospacedDigit()
@@ -124,15 +125,14 @@ private struct SingleMetricLabelContent: View, Equatable {
         HStack(spacing: 4) {
             Image(systemName: icon)
                 .font(Self.iconFont)
-            Text(widest)
-                .hidden()
-                .overlay(alignment: .leading) {
-                    // Scales only for "1000K"..."1023K", one digit over the slot.
-                    Text(text)
-                        .minimumScaleFactor(0.7)
-                }
-                .font(Self.valueFont)
-                .lineLimit(1)
+            // Trailing, so spare width never adds to the gap before the next
+            // item. A value longer than the slot ("100%") widens the item.
+            ZStack(alignment: .trailing) {
+                Text(slot).hidden()
+                Text(text)
+            }
+            .font(Self.valueFont)
+            .lineLimit(1)
         }
         .fixedSize(horizontal: true, vertical: false)
     }
