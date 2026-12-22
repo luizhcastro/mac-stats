@@ -68,21 +68,17 @@ struct MetricCard<Content: View>: View {
             content
         }
         .padding(16)
-        .glassSurface(cornerRadius: 12)
+        .cardSurface(cornerRadius: 12)
     }
 }
 
 extension View {
-    /// Liquid Glass on macOS 26+, flat control background with hairline below.
-    @ViewBuilder
-    func glassSurface(cornerRadius: CGFloat) -> some View {
+    /// Flat control background with a hairline. Not glass: a glass card shows
+    /// what is behind the window even when the window itself is opaque.
+    func cardSurface(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26, *) {
-            glassEffect(.regular, in: shape)
-        } else {
-            background(shape.fill(Color(nsColor: .controlBackgroundColor)))
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
-        }
+        return background(shape.fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
     }
 }
 
@@ -205,15 +201,16 @@ struct Skeleton: ViewModifier {
     @State private var dimmed = false
 
     func body(content: Content) -> some View {
+        // Only the opacity may repeat: `withAnimation` here would also catch the
+        // window's first layout and swing it back and forth forever.
         content
             .redacted(reason: .placeholder)
+            .transaction { $0.animation = nil }
             .opacity(dimmed ? 0.45 : 1)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dimmed)
             .allowsHitTesting(false)
             .accessibilityLabel("Loading")
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dimmed = true }
-            }
+            .onAppear { dimmed = !reduceMotion }
     }
 
     /// Process-like names of varying length, so the grey bars don't all match.

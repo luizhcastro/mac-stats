@@ -4,21 +4,12 @@ struct CPUPane: View {
     @ObservedObject var stats: SystemStats
     @State private var range: HistoryRange = .minute
 
-    /// "Apple M4". Read once: it never changes while the app runs.
-    private static let chip: String? = {
-        var size = 0
-        guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 else { return nil }
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctlbyname("machdep.cpu.brand_string", &buffer, &size, nil, 0) == 0 else { return nil }
-        return String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
-    }()
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PaneHeader(
                     title: "CPU",
-                    subtitle: [Self.chip, "\(ProcessInfo.processInfo.processorCount) cores"].compactMap { $0 }.joined(separator: " · "),
+                    subtitle: [CPUMonitor.brand, "\(ProcessInfo.processInfo.processorCount) cores"].compactMap { $0 }.joined(separator: " · "),
                     trailing: AnyView(HistoryRangePicker(selection: $range))
                 )
                 MetricCard(title: "Total usage", icon: "cpu") {
@@ -32,17 +23,7 @@ struct CPUPane: View {
                         .equatable()
                 }
                 MetricCard(title: "Per-core usage", icon: "rectangle.split.3x1") {
-                    if stats.cpu.cores.isEmpty {
-                        // Window-tier sample not in yet: the card holds its place
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(.quaternary)
-                            .frame(height: 90)
-                            .skeleton()
-                    } else {
-                        CoreBars(cores: stats.cpu.cores, height: 90)
-                        CoreLegend(cores: stats.cpu.cores)
-                            .padding(.top, 4)
-                    }
+                    CoreMap(cores: stats.cpu.cores, tiers: stats.processLeaders.coreTiers, height: 200)
                 }
                 MetricCard(title: "Load average", icon: "gauge.with.dots.needle.50percent") {
                     HStack(spacing: 28) {
@@ -509,6 +490,106 @@ struct BatteryPane: View {
     }
 }
 
+struct EnergyPane: View {
+    @ObservedObject var stats: SystemStats
+    @State private var hovered: Date?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PaneHeader(title: "Energy", subtitle: "Drawn from the outlet, as estimated by macOS")
+                MetricCard(title: "Is this a lot?", icon: "gauge") {
+                    EnergyVerdict(averageWatts: stats.energy.averageWatts, watts: stats.energy.watts)
+                }
+                MetricCard(title: "Last \(EnergyMonitor.visibleDays) days", icon: "bolt") {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Fmt.kilowattHours(stats.energy.totalWattHours))
+                            .font(.system(size: 36, weight: .semibold))
+                            .monospacedDigit()
+                        Spacer()
+                        Text(dayCaption)
+                            .font(.callout)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    EnergyBars(days: stats.energy.days, hovered: $hovered)
+                    HStack {
+                        if let first = stats.energy.days.first {
+                            Text(Self.format(first.date))
+                        }
+                        Spacer()
+                        Text("Today")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    if let recordingCaption {
+                        Text(recordingCaption)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                MetricCard(title: "Since startup", icon: "power") {
+                    StatRow(label: "Energy", value: Fmt.kilowattHours(stats.energy.bootWattHours))
+                    StatRow(label: "Average power", value: Fmt.watts(stats.energy.bootAverageWatts))
+                    StatRow(label: "Average per day", value: Fmt.kilowattHours(stats.energy.bootAverageWatts * 24))
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    /// The hovered day, or today.
+    private var dayCaption: String {
+        guard let day = stats.energy.days.first(where: { $0.date == hovered }) ?? stats.energy.days.last else { return "" }
+        let label = day == stats.energy.days.last ? "Today" : Self.format(day.date)
+        return "\(label) · \(day.wattHours.map(Fmt.kilowattHours) ?? "no data")"
+    }
+
+    private var recordingCaption: String? {
+        if stats.energy.totalWattHours == 0 { return "Recording started. The first bar takes about a minute." }
+        return stats.energy.recordingSince.map { "Recording since \(Self.format($0))" }
+    }
+
+    static func format(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+struct EnergyBars: View {
+    let days: [EnergyMonitor.Day]
+    var height: CGFloat = 120
+    @Binding var hovered: Date?
+
+    var body: some View {
+        let peak = max(days.compactMap(\.wattHours).max() ?? 0, 1)
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(days, id: \.date) { day in
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.orange)
+                        .opacity(hovered == nil || hovered == day.date ? 1 : 0.4)
+                        .frame(maxWidth: 24)
+                        .frame(height: day.wattHours.map { max(2, height * $0 / peak) } ?? 0)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: height, alignment: .bottom)
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            if inside {
+                                hovered = day.date
+                            } else if hovered == day.date {
+                                hovered = nil
+                            }
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel(EnergyPane.format(day.date))
+                        .accessibilityValue(day.wattHours.map(Fmt.kilowattHours) ?? "No data")
+                }
+            }
+            Divider()
+        }
+    }
+}
+
 struct FansPane: View {
     @ObservedObject var stats: SystemStats
 
@@ -915,78 +996,6 @@ struct VolumeRow: View {
             .padding(.vertical, 2)
             .background(Capsule().fill(color.opacity(0.18)))
             .foregroundStyle(color)
-    }
-}
-
-struct CoreBars: View {
-    let cores: [CoreUsage]
-    let height: CGFloat
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 4) {
-            ForEach(cores, id: \.coreId) { core in
-                VStack(spacing: 4) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .bottom) {
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(CoreBars.color(core.cluster).opacity(0.15))
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(CoreBars.color(core.cluster))
-                                .frame(height: max(2, geo.size.height * core.usage / 100))
-                        }
-                    }
-                    .frame(height: height)
-                    Text("\(core.coreId)")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-    }
-
-    static func color(_ cluster: CoreCluster) -> Color {
-        switch cluster {
-        case .performance: return .blue
-        case .efficiency: return .green
-        case .unified: return .accentColor
-        }
-    }
-}
-
-struct CoreLegend: View {
-    let cores: [CoreUsage]
-
-    var body: some View {
-        let perfCount = cores.filter { $0.cluster == .performance }.count
-        let effCount = cores.filter { $0.cluster == .efficiency }.count
-        let unifiedCount = cores.filter { $0.cluster == .unified }.count
-        HStack(spacing: 12) {
-            if perfCount > 0 {
-                LegendDot(color: .blue, label: "P-cores (\(perfCount))")
-            }
-            if effCount > 0 {
-                LegendDot(color: .green, label: "E-cores (\(effCount))")
-            }
-            if unifiedCount > 0 {
-                LegendDot(color: .accentColor, label: "Cores (\(unifiedCount))")
-            }
-            Spacer()
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-}
-
-struct LegendDot: View {
-    let color: Color
-    let label: String
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(label)
-        }
     }
 }
 

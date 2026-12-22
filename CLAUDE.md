@@ -56,11 +56,13 @@ apps/macos/Sources/MacStats/
 ├── AudioMixer.swift             # per-app volume (macOS 14.4+): CoreAudio process tap + private aggregate + gain IOProc
 ├── Monitors/                    # stateless-ish samplers, one per hardware domain
 │   ├── CPUMonitor.swift         # aggregate host_statistics + per-core host_processor_info + getloadavg
+│   ├── CoreTier.swift           # which apps used each kind of core, built from CoreUsage + ProcStat
 │   ├── MemoryMonitor.swift      # host_statistics64 HOST_VM_INFO64 + vm.swapusage + swap-in/out rates
 │   ├── NetworkMonitor.swift     # getifaddrs + if_data; per-iface IPs gated to detail tier
 │   ├── WiFiMonitor.swift        # CoreWLAN: SSID, RSSI, channel/band/width, txRate
 │   ├── DiskMonitor.swift        # IOKit IOBlockStorageDriver + per-volume capacity + diskutil SMART
 │   ├── BatteryMonitor.swift     # IOPowerSources + AppleSmartBattery registry
+│   ├── EnergyMonitor.swift      # wall energy per day on Macs without a battery (AppleSmartBattery PowerTelemetryData), UserDefaults-backed
 │   ├── ProcessMonitor.swift     # libproc: proc_listpids + PROC_PIDTASKALLINFO + rusage
 │   ├── NetworkProcessMonitor.swift  # spawns `nettop` and parses per-process bytes_in/out
 │   ├── TemperatureMonitor.swift # private IOHIDEventSystemClient: CPU/GPU/SOC thermal sensors
@@ -71,14 +73,16 @@ apps/macos/Sources/MacStats/
 └── Views/
     ├── SingleMetricLabel.swift     # one metric in the menu bar; reads a MetricLabelModel that StatusBarController updates only when the text changes
     ├── MenuBarContentView.swift    # dropdown / popover content (header + collapsible PopoverSections + quit); expanded state in `popover.expanded.<key>`, host uses `sizingOptions = .preferredContentSize` so toggling resizes the popover. Menu bar prefs live only in Settings.
-    ├── MenuBarPrefsView.swift      # 3-col grid of checkboxes for which metrics show in bar
+    ├── ChipView.swift              # CoreMap: line drawing of the chip with each core lit by its load + apps per kind of core (dropdown "Cores" + CPU pane)
+    ├── MenuBarPrefsView.swift      # checkbox grids: metrics in the bar, icons that open the dropdown, dropdown sections
     ├── TopProcessesView.swift      # tabbed top processes (CPU/RAM/Disk/Network/Energy)
+    ├── EnergyVerdict.swift         # low / moderate / high energy use on a fridge-based kWh-a-month scale (dropdown section + Energy pane)
     ├── MixerView.swift             # per-app volume rows (popover "Sound" section) + SoundPane (sidebar)
     ├── MainWindowView.swift        # sidebar nav (Overview / Hardware / Activity)
     ├── PaneKit.swift               # shared pane primitives: Motion (spring + reveal tokens), SlidingSegmented, PaneHeader, MetricCard, SparkShape, AreaSpark, DualAreaSpark, CenteredSpark, ScaleHelper
     └── Panes/
         ├── DashboardPane.swift     # at-a-glance card grid (cpu, mem, network, disk, battery, temperature) + top CPU processes
-        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Temperature / Fans + LeaderList
+        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Energy / Temperature / Fans + LeaderList
         └── ProcessesPane.swift     # full filterable / sortable process table
 
 apps/macos/Resources/
@@ -99,9 +103,9 @@ apps/web/                       # landing page (Vite + React + TypeScript + Tail
 
 Sampling is split into three tiers to keep idle cost low:
 
-- **Always-on, cheap**: CPU aggregate, memory + swap (sysctl), network aggregate counters (allocation-free `getifaddrs` walk, no per-interface structs), disk I/O rate (cached `IOBlockStorageDriver` services, 30 s re-enumeration + immediate refresh when a cached service dies; counters read via `CFDictionaryGetValue`, no dict bridging), GPU utilization (one IORegistry copy, ~0.03 ms on an M5 Pro; the driver averages since the previous read, so `GPUMonitor` repeats its last result when called again within 0.5 s), thermal pressure (`ProcessInfo.thermalState`). Every tick. The 1 s loop sleeps with 100 ms tolerance so the kernel can coalesce timer wakeups.
+- **Always-on, cheap**: CPU aggregate, memory + swap (sysctl), network aggregate counters (allocation-free `getifaddrs` walk, no per-interface structs), disk I/O rate (cached `IOBlockStorageDriver` services, 30 s re-enumeration + immediate refresh when a cached service dies; counters read via `CFDictionaryGetValue`, no dict bridging), GPU utilization (one IORegistry copy, ~0.03 ms on an M5 Pro; the driver averages since the previous read, so `GPUMonitor` repeats its last result when called again within 0.5 s), thermal pressure (`ProcessInfo.thermalState`). Every tick. Wall energy (one IORegistry read plus a small UserDefaults write) every 60 ticks, matching the driver's own update rate. The 1 s loop sleeps with 100 ms tolerance so the kernel can coalesce timer wakeups.
 - **Detail (popover + window), expensive**: battery (IOKit power source query), process list (iterating every PID + `proc_pidinfo` + rusage), per-volume capacity (`URL.resourceValues` XPC), temperature (IOHID event copy, read off the actor on a utility queue), CPU history series.
-- **Window detail (main window only)**: per-core CPU (`host_processor_info`), per-interface IPv4 / IPv6 (`inet_ntop`, fe80 skipped on raw bytes), Wi-Fi info (CoreWLAN), fan readings (SMC user client), SMART (`diskutil info -plist` spawn, hourly), public IP (HTTPS request), full history. The popover never shows these.
+- **Window detail (main window only)**: per-interface IPv4 / IPv6 (`inet_ntop`, fe80 skipped on raw bytes), Wi-Fi info (CoreWLAN), fan readings (SMC user client), SMART (`diskutil info -plist` spawn, hourly), public IP (HTTPS request), full history. The popover never shows these. Per-core CPU (`host_processor_info`) is in the detail tier, because the dropdown draws the cores.
 
 `SystemStats` exposes four independent **refcount** APIs instead of plain on/off setters:
 
@@ -127,15 +131,16 @@ When the popover opens, `setDetailSamplingEnabled(true)` also calls `refresh(for
 
 ### Menu bar rendering
 
-- **One `NSStatusItem` per metric** (CPU, GPU, Temperature, RAM, Disk, Network, plus `appIcon` — seven total `BarMetric` cases; `appIcon` draws a single-colour version of the icon in SwiftUI: its superellipse tile filled in the default foreground with the three rings and centre dot cut out, so it follows the menu bar's light/dark appearance like the text items; issue #13). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
+- **One `NSStatusItem` per metric** (CPU, GPU, Temperature, RAM, Disk, Network, Energy, plus `appIcon` — eight total `BarMetric` cases; Energy shows the last minute's average watts and is offered only where `EnergyMonitor.isSupported`; `appIcon` draws a single-colour version of the icon in SwiftUI: its superellipse tile filled in the default foreground with the three rings and centre dot cut out, so it follows the menu bar's light/dark appearance like the text items; issue #13). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
 - All items are **created once at launch** and toggled via `item.isVisible` when the user checks/unchecks a metric. Recreating items on every toggle turned out to be flaky (items occasionally failed to reappear).
 - Items share **one `NSPopover`** (`behavior = .transient`, native open/close animation). Clicking any item's button opens the popover anchored to that button, and the clicked `BarMetric` is passed down as `MenuBarContentView.focus` so the Top Processes tab starts on that metric (GPU and temperature fall back to CPU — they have no tab). Clicking a *different* item while the popover is open re-anchors it (close + reopen on the next runloop hop, with a retain held across the swap so `nettop` isn't killed and respawned; the close skips its animation via a temporary `animates = false` so it finishes before the reopen, which still animates).
+- Settings → Dropdown picks which icons open the popover (the rest open the main window, so the app stays reachable with all of them off) and which `DropdownSection`s it shows. `DisplayPreferences` stores only the exceptions (`dropdown.windowIcons`, `dropdown.hiddenSections`), so new icons and sections start on.
 - Popover closes on outside click via a **global `NSEvent.addGlobalMonitorForEvents`** monitor for `leftMouseDown`/`rightMouseDown`. `.transient` alone is unreliable, especially when items get hidden.
-- Menu bar label uses `Font.system(size: 9, weight: .bold).monospacedDigit()` with compact integer-only suffixes (`99%`, `11G`, `512K`, `3M`, `65°`) and fixed-width frames per metric.
+- Menu bar label is the icon followed by the value in `Font.system(size: 13, weight: .medium).monospacedDigit()`, with compact integer-only suffixes (`99%`, `11GB`, `512K`, `3M`, `65°`). Each item reserves the width of a typical value and right-aligns the text in it, so items don't shift as digits change and the gaps between them stay equal. A longer value (`100%`) widens its item through `StatusBarController.fitLength`, which only shrinks it back once the popover is closed (shrinking an anchored item moves the popover).
 
 ### Motion
 
-Restraint first (Emil Kowalski's gate: frequency, purpose, <300 ms, never on data being read). Every animation uses `Motion.spring(reduceMotion:)` (critically damped, response 0.3; Reduce Motion → 0.15 s ease-out fade) and `Motion.reveal(reduceMotion:)` (fade + 4 pt drop; Reduce Motion → fade only). Animated today: popover open/close (native `NSPopover` animation from the menu bar arrow), section expand/collapse, top-process rows (keyed by process: tab switches and re-ranks slide rows, entries/exits fade), mixer rows reordering/entering/leaving, mute symbol `.replace`, the permission warning, and the selection pill of `SlidingSegmented` (`PaneKit.swift`; replaces the native `.segmented` Picker, which can't animate, in Top processes and `HistoryRangePicker`). Deliberately not animated: live number text (1 Hz data), sparklines, main-window sidebar switches.
+Restraint first (Emil Kowalski's gate: frequency, purpose, <300 ms, never on data being read). Every animation uses `Motion.spring(reduceMotion:)` (critically damped, response 0.3; Reduce Motion → 0.15 s ease-out fade) and `Motion.reveal(reduceMotion:)` (fade + 4 pt drop; Reduce Motion → fade only). Animated today: popover open/close (native `NSPopover` animation from the menu bar arrow), section expand/collapse, top-process rows (keyed by process: tab switches and re-ranks slide rows, entries/exits fade), mixer rows reordering/entering/leaving, mute symbol `.replace`, the permission warning, and the selection pill of `SlidingSegmented` (`PaneKit.swift`; replaces the native `.segmented` Picker, which can't animate, in Top processes and `HistoryRangePicker`). Deliberately not animated: live number text (1 Hz data), sparklines, main-window sidebar switches. The `Skeleton` pulse repeats forever, so it is scoped to its opacity with `.animation(_:value:)`; `withAnimation` in `onAppear` would also loop any layout change in the same transaction, which made whole panes sway.
 
 ### Dock icon
 
@@ -143,7 +148,7 @@ Restraint first (Emil Kowalski's gate: frequency, purpose, <300 ms, never on dat
 
 ### Liquid Glass (macOS 26)
 
-On macOS 26 the main window's content is wrapped in an `NSGlassEffectView` (window non-opaque, clear background) and the detail column drops its solid background, so the whole window is see-through glass. `MetricCard` and the Processes filter field use `View.glassSurface(cornerRadius:)` (`PaneKit.swift`), which applies `.glassEffect` on 26 and falls back to the flat control background + hairline on 13–15. The popover and sidebar get system glass from the SDK with no code.
+The main window is opaque and only its sidebar is glass, which the SDK provides: with a see-through window, whatever is behind an active window bleeds into the numbers and charts. `MetricCard` and the Processes filter field use `View.cardSurface(cornerRadius:)` (`PaneKit.swift`), the flat control background + hairline on every version: `.glassEffect` would show what is behind the window even though the window is opaque. The popover gets system glass from the SDK too, with no code.
 
 ### Freezing the menu bar while the popover is open
 
@@ -204,25 +209,42 @@ Thermal pressure (`ProcessInfo.processInfo.thermalState`) is read every tick —
 
 On Intel Macs (or any system without IOHID temperature services), `services.isEmpty` is true and `Sample.hasReadings` is false; the menu bar item, dropdown section, sidebar entry, and dashboard card all hide themselves.
 
+### Wall energy per day
+
+Macs without a battery still run the `AppleSmartBattery` driver, and its `PowerTelemetryData` keeps `AccumulatedWallEnergyEstimate` (µWh) since boot. `EnergyMonitor` stores the last counter it read plus watt-hours per local day in UserDefaults (`energy.history`) and adds the difference every minute.
+
+- **Failed reads count as zero.** `SystemPowerInAccumulatorCount` (good seconds) lags `SystemLoadAccumulatorCount` (all seconds), mostly under load: on an M5 Pro, 57 of 60 reads land in a quiet minute and as few as 3 in a busy one. Energy is scaled by `awake / sampled`, minute by minute. Against the SMC DC-in sensor (`PDTR`), that lands within 2% in quiet minutes and 8–21% low in busy ones.
+- **Asleep:** the driver's seconds include sleep (11.4 days counted against 10.5 awake on that Mac), so the time asleep is subtracted before scaling. Otherwise it would be filled in with the awake average. Right after waking, the driver may not have counted the sleep yet, so awake time can drop: the stored value never goes down, or the next read would bill the whole sleep.
+- **Is it a lot?** `EnergyVerdict` projects the long-run average (recorded full days or since boot, whichever is longer, at least a day) to kWh a month and places it between a one-door fridge (25) and a two-door frost-free one (57), Eletrobras figures published by Idec. The last minute never changes the level, because bursts barely move the bill.
+- **App closed:** the counter keeps going, so the next launch adds the difference, spread over the days in proportion to time.
+- **Reboot:** the counter restarts, so everything since boot is added. Only what was used between the last read and the shutdown is lost.
+- **Hidden with a battery** (`BatteryInstalled`), where the counter stops describing the whole machine once it runs unplugged.
+
 ### `proc_pid_rusage` pointer shape
 
-Darwin headers declare `typedef void *rusage_info_t;` and `int proc_pid_rusage(int, int, rusage_info_t *)`. The `rusage_info_t *` is misleading — the kernel writes struct data **directly** to the passed pointer, not through double indirection. The struct is `rusage_info_v2`.
+Darwin headers declare `typedef void *rusage_info_t;` and `int proc_pid_rusage(int, int, rusage_info_t *)`. The `rusage_info_t *` is misleading — the kernel writes struct data **directly** to the passed pointer, not through double indirection. The struct is `rusage_info_v6` (macOS 13+).
 
-In Swift this imports as `UnsafeMutablePointer<rusage_info_t?>`. Passing `&someStruct` naively causes the kernel to overrun the stack (`__stack_chk_fail` / SIGABRT) because the kernel writes ~144 bytes starting at the "pointer variable" rather than at the struct.
+In Swift this imports as `UnsafeMutablePointer<rusage_info_t?>`. Passing `&someStruct` naively causes the kernel to overrun the stack (`__stack_chk_fail` / SIGABRT) because the kernel writes ~460 bytes starting at the "pointer variable" rather than at the struct.
 
 `ProcessMonitor` allocates the buffer **once** in the initializer (`rusageBuffer`) and reuses it for every PID each tick, rather than allocating per call:
 
 ```swift
 private let rusageBuffer = UnsafeMutableRawPointer.allocate(
-    byteCount: max(MemoryLayout<rusage_info_v2>.size, 4096),
+    byteCount: max(MemoryLayout<rusage_info_v6>.size, 4096),
     alignment: 16
 )
 
 let casted = UnsafeMutablePointer<rusage_info_t?>(OpaquePointer(rusageBuffer))
-let ret = proc_pid_rusage(pid, RUSAGE_INFO_V2, casted)
+let ret = proc_pid_rusage(pid, RUSAGE_INFO_V6, casted)
 ```
 
 The `OpaquePointer` cast is load-bearing. Keep both the single shared heap buffer and the cast if you refactor.
+
+### Apps per kind of core
+
+macOS doesn't tell which core a process runs on: `proc_threadinfo` and `thread_info` have no CPU number, and the tracing that does (`ktrace`, `powermetrics`) needs root. `rusage_info_v6` does split a process's CPU time by kind of core (`ri_user_ptime` + `ri_system_ptime` is the time on the fastest kind, `hw.perflevel0`), so `CoreTier` lists apps per kind, never per core. Percentages are of that kind's capacity and add up to its load; "Other" is the rest: the kernel, the processes `proc_pid_rusage` refuses, and the ones that end before a sample sees them (a build or a video render spawns plenty). A process that started since the last sample has no earlier reading, but its whole CPU time belongs to the interval, so `ProcessMonitor` counts it. Core loads are averaged over the same ticks as the process rates so the sum holds.
+
+Core numbers don't start with the fast ones: an M5 Pro has its Super cores at 10–14. `CPUMonitor.clusters` reads `cluster-type` (`P` is always `hw.perflevel0`) and `logical-cpu-id` from `IODeviceTree:/cpus`, and falls back to a single kind if the count disagrees with `hw.perflevel0.logicalcpu`. Names come from `hw.perflevelN.name`.
 
 ### `proc_listpids` slack
 

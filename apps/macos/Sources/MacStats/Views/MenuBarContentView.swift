@@ -14,37 +14,9 @@ struct MenuBarContentView: View {
             if let version = updates.availableVersion {
                 updateBanner(version)
             }
-            Divider()
-            cpuSection
-            if stats.gpu.hasReadings {
+            ForEach(DropdownSection.allCases.filter(isVisible)) { section in
                 Divider()
-                gpuSection
-            }
-            if stats.temperature.hasReadings {
-                Divider()
-                temperatureSection
-            }
-            Divider()
-            memorySection
-            Divider()
-            networkSection
-            Divider()
-            diskSection
-            if stats.battery.hasBattery {
-                Divider()
-                batterySection
-            }
-            if #available(macOS 14.4, *) {
-                Divider()
-                SoundSection()
-            }
-            Divider()
-            PopoverSection("processes") {
-                Label("Top processes", systemImage: "list.bullet.rectangle")
-                    .font(.headline)
-                    .fixedSize()
-            } detail: {
-                TopProcessesView(stats: stats, initialTab: .init(focus))
+                content(of: section)
             }
             Divider()
             HStack {
@@ -61,6 +33,44 @@ struct MenuBarContentView: View {
         .lineLimit(1)
         .padding(14)
         .frame(width: 340)
+    }
+
+    private func isVisible(_ section: DropdownSection) -> Bool {
+        guard !prefs.hiddenSections.contains(section) else { return false }
+        switch section {
+        case .gpu: return stats.gpu.hasReadings
+        case .temperature: return stats.temperature.hasReadings
+        case .battery: return stats.battery.hasBattery
+        case .energy: return stats.energy.hasReadings
+        default: return DropdownSection.available.contains(section)
+        }
+    }
+
+    @ViewBuilder
+    private func content(of section: DropdownSection) -> some View {
+        switch section {
+        case .cpu: cpuSection
+        case .gpu: gpuSection
+        case .temperature: temperatureSection
+        case .memory: memorySection
+        case .network: networkSection
+        case .disk: diskSection
+        case .battery: batterySection
+        case .energy: energySection
+        case .sound:
+            if #available(macOS 14.4, *) { SoundSection() }
+        case .processes: processesSection
+        }
+    }
+
+    private var processesSection: some View {
+        PopoverSection("processes") {
+            Label("Top processes", systemImage: "list.bullet.rectangle")
+                .font(.headline)
+                .fixedSize()
+        } detail: {
+            TopProcessesView(stats: stats, initialTab: .init(focus))
+        }
     }
 
     private var header: some View {
@@ -127,6 +137,18 @@ struct MenuBarContentView: View {
             .monospacedDigit()
             Sparkline(values: stats.cpuHistory, max: 100)
                 .frame(height: 28)
+            // Collapsed by default: with it open, the dropdown can outgrow a small screen.
+            PopoverSection("cores", expandedByDefault: false) {
+                HStack {
+                    Text("Cores").fontWeight(.medium)
+                    Spacer()
+                    Text("\(ProcessInfo.processInfo.activeProcessorCount)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            } detail: {
+                CoreMap(cores: stats.cpu.cores, tiers: stats.processLeaders.coreTiers)
+            }
         }
     }
 
@@ -300,6 +322,29 @@ struct MenuBarContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private var energySection: some View {
+        PopoverSection("energy", expandedByDefault: false) {
+            HStack {
+                Label("Energy", systemImage: "bolt")
+                    .font(.headline)
+                    .fixedSize()
+                Spacer()
+                Text(stats.energy.watts.map { String(format: "%.0f W", $0) } ?? "-- W")
+                    .monospacedDigit()
+            }
+        } detail: {
+            EnergyVerdict(averageWatts: stats.energy.averageWatts, watts: stats.energy.watts)
+            HStack(spacing: 10) {
+                Text("today \(Fmt.kilowattHours(stats.energy.days.last?.wattHours ?? 0))")
+                Text("\(EnergyMonitor.visibleDays) days \(Fmt.kilowattHours(stats.energy.totalWattHours))")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            EnergyBars(days: stats.energy.days, height: 36, hovered: .constant(nil))
         }
     }
 

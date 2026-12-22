@@ -16,7 +16,7 @@ struct SingleMetricLabel: View {
         if metric == .appIcon {
             AppIconLabel()
         } else {
-            SingleMetricLabelContent(text: model.text, icon: metric.icon, width: width)
+            SingleMetricLabelContent(text: model.text, icon: metric.icon, slot: slot)
                 .equatable()
         }
     }
@@ -35,11 +35,13 @@ struct SingleMetricLabel: View {
             return "--°"
         case .ram:
             let gb = Double(snapshot.memory.usedBytes) / 1_073_741_824.0
-            return String(format: "%dG", Int(gb.rounded()))
+            return String(format: "%dGB", Int(gb.rounded()))
         case .disk:
             return compactShort(snapshot.disk.readPerSec + snapshot.disk.writePerSec)
         case .network:
             return compactShort(snapshot.network.bytesInPerSec + snapshot.network.bytesOutPerSec)
+        case .energy:
+            return snapshot.energy.watts.map { String(format: "%dW", Int($0.rounded())) } ?? "--W"
         case .appIcon:
             return ""
         }
@@ -60,14 +62,17 @@ struct SingleMetricLabel: View {
         return String(format: "%.0fG", bps / 1024 / 1024 / 1024)
     }
 
-    private var width: CGFloat {
+    /// Text whose width the item always reserves, so the menu bar doesn't shift
+    /// as digits change. Two digits where "100" is rare: a wider slot would
+    /// leave those items looking spaced apart from the rest.
+    private var slot: String {
         switch metric {
-        case .cpu, .gpu: return 30
-        case .temperature: return 26
-        case .ram: return 32
-        case .disk: return 36
-        case .network: return 36
-        case .appIcon: return 18
+        case .cpu, .gpu: return "99%"
+        case .temperature: return "99°"
+        case .ram: return "\(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)GB"
+        case .disk, .network: return "999M"
+        case .energy: return "99W"
+        case .appIcon: return ""
         }
     }
 }
@@ -118,19 +123,24 @@ private struct AppIconLabel: View {
 private struct SingleMetricLabelContent: View, Equatable {
     let text: String
     let icon: String
-    let width: CGFloat
+    let slot: String
 
-    private static let valueFont = Font.system(size: 9, weight: .bold).monospacedDigit()
-    private static let iconFont = Font.system(size: 9, weight: .semibold)
+    // 13 pt is the menu bar's own text size.
+    private static let valueFont = Font.system(size: 13, weight: .medium).monospacedDigit()
+    private static let iconFont = Font.system(size: 12, weight: .medium)
 
     var body: some View {
-        VStack(spacing: 0) {
+        HStack(spacing: 4) {
             Image(systemName: icon)
                 .font(Self.iconFont)
-            Text(text)
-                .font(Self.valueFont)
-                .lineLimit(1)
-                .frame(width: width, alignment: .center)
+            // Trailing, so spare width never adds to the gap before the next
+            // item. A value longer than the slot ("100%") widens the item.
+            ZStack(alignment: .trailing) {
+                Text(slot).hidden()
+                Text(text)
+            }
+            .font(Self.valueFont)
+            .lineLimit(1)
         }
         .fixedSize(horizontal: true, vertical: false)
     }

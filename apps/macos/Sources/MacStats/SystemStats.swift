@@ -30,8 +30,9 @@ struct ProcessLeaders: Sendable {
     var disk: [ProcessMonitor.ProcStat]
     var network: [NetworkProcessMonitor.ProcStat]
     var energy: [ProcessMonitor.ProcStat]
+    var coreTiers: [CoreTier]
 
-    static let empty = ProcessLeaders(cpu: [], memory: [], disk: [], network: [], energy: [])
+    static let empty = ProcessLeaders(cpu: [], memory: [], disk: [], network: [], energy: [], coreTiers: [])
 }
 
 enum HistoryRange: String, Sendable, CaseIterable, Identifiable {
@@ -97,6 +98,7 @@ struct SystemSnapshot: Sendable {
     var wifi: WiFiInfo
     var publicIP: String?
     var battery: BatteryMonitor.Sample
+    var energy: EnergyMonitor.Sample
     var disk: DiskMonitor.Sample
     var temperature: TemperatureMonitor.Sample
     var gpu: GPUMonitor.Sample
@@ -114,6 +116,7 @@ struct SystemSnapshot: Sendable {
         wifi: .empty,
         publicIP: nil,
         battery: .empty,
+        energy: .empty,
         disk: DiskMonitor.Sample(readPerSec: 0, writePerSec: 0, totalRead: 0, totalWritten: 0, capacityBytes: 0, freeBytes: 0, volumes: []),
         temperature: .empty,
         gpu: .empty,
@@ -143,6 +146,7 @@ final class SystemStats: ObservableObject {
     var wifi: WiFiInfo { snapshot.wifi }
     var publicIP: String? { snapshot.publicIP }
     var battery: BatteryMonitor.Sample { snapshot.battery }
+    var energy: EnergyMonitor.Sample { snapshot.energy }
     var disk: DiskMonitor.Sample { snapshot.disk }
     var temperature: TemperatureMonitor.Sample { snapshot.temperature }
     var gpu: GPUMonitor.Sample { snapshot.gpu }
@@ -343,6 +347,7 @@ private struct MetricRings {
 private actor StatsSampler {
     private static let processRefreshIntervalTicks = 2
     private static let batteryRefreshIntervalTicks = 30
+    private static let energyRefreshIntervalTicks = 60
     private static let temperatureRefreshIntervalTicks = 5
     private static let fanRefreshIntervalTicks = 5
     private static let wifiRefreshIntervalTicks = 5
@@ -352,6 +357,7 @@ private actor StatsSampler {
     private let memoryMonitor = MemoryMonitor()
     private let networkMonitor = NetworkMonitor()
     private let batteryMonitor = BatteryMonitor()
+    private let energyMonitor = EnergyMonitor()
     private let diskMonitor = DiskMonitor()
     private let processMonitor = ProcessMonitor()
     private let networkProcessMonitor = NetworkProcessMonitor()
@@ -384,6 +390,8 @@ private actor StatsSampler {
 
     private var lastBattery = BatteryMonitor.Sample.empty
     private var lastBatterySampleTick: Int?
+    private var lastEnergy = EnergyMonitor.Sample.empty
+    private var lastEnergySampleTick: Int?
     private var lastTemperature = TemperatureMonitor.Sample.empty
     private var lastTemperatureSampleTick: Int?
     private var temperatureInFlight = false
@@ -400,6 +408,8 @@ private actor StatsSampler {
     private var publicIPInFlight = false
     private var lastWiFi = WiFiInfo.empty
     private static let publicIPTTL: TimeInterval = 600
+    /// Core loads since the last process sample.
+    private var coreSamples: [[CoreUsage]] = []
 
     init() {
         _ = cpuMonitor.sample()
@@ -455,7 +465,8 @@ private actor StatsSampler {
         // detail: popover-level data (battery, temperature, process leaders,
         // root volume). windowDetail: everything only the main window shows.
         let windowDetail = detailSamplingEnabled && windowDetailEnabled
-        let cpu = cpuMonitor.sample(includeCores: windowDetail)
+        let cpu = cpuMonitor.sample(includeCores: detailSamplingEnabled)
+        if detailSamplingEnabled { coreSamples.append(cpu.cores) }
         let memory = memoryMonitor.sample()
         let network = networkMonitor.sample(includeInterfaceDetail: windowDetail)
         let disk = diskMonitor.sample(
@@ -493,6 +504,12 @@ private actor StatsSampler {
                 batteryRingHead = (batteryRingHead + 1) % Self.historyCapacity
                 batteryHistoryCache = nil
             }
+        }
+
+        // Always on: the daily history has to grow with every window closed.
+        if shouldRefreshEnergy() {
+            lastEnergy = energyMonitor.sample()
+            lastEnergySampleTick = tickCount
         }
 
         if (detailSamplingEnabled || temperatureAlwaysOn)
@@ -535,6 +552,7 @@ private actor StatsSampler {
                 limit: 8,
                 trackEnergy: energyTrackingEnabled
             )
+            coreSamples.removeAll(keepingCapacity: true)
             processGeneration &+= 1
         }
 
@@ -572,6 +590,7 @@ private actor StatsSampler {
             wifi: lastWiFi,
             publicIP: publicIP,
             battery: lastBattery,
+            energy: lastEnergy,
             disk: disk,
             temperature: lastTemperature,
             gpu: gpuMonitor.sample(),
@@ -633,6 +652,11 @@ private actor StatsSampler {
         if force { return true }
         guard let lastBatterySampleTick else { return true }
         return tickCount - lastBatterySampleTick >= Self.batteryRefreshIntervalTicks
+    }
+
+    private func shouldRefreshEnergy() -> Bool {
+        guard let lastEnergySampleTick else { return true }
+        return tickCount - lastEnergySampleTick >= Self.energyRefreshIntervalTicks
     }
 
     private func shouldRefreshTemperature(force: Bool) -> Bool {
@@ -704,7 +728,10 @@ private actor StatsSampler {
                 ($0.bytesInPerSec + $0.bytesOutPerSec) > ($1.bytesInPerSec + $1.bytesOutPerSec)
             }
         }
-        return ProcessLeaders(cpu: cpu, memory: mem, disk: dsk, network: net, energy: nrg)
+        return ProcessLeaders(
+            cpu: cpu, memory: mem, disk: dsk, network: net, energy: nrg,
+            coreTiers: CoreTier.tiers(coreSamples: coreSamples, processes: processes, limit: 3)
+        )
     }
 
     private static func topKInsert<T>(

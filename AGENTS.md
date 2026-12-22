@@ -53,11 +53,13 @@ apps/macos/Sources/MacStats/
 ├── ProcessKill.swift            # confirm-and-kill helper used by leader rows
 ├── Monitors/                    # stateless-ish samplers, one per hardware domain
 │   ├── CPUMonitor.swift         # aggregate host_statistics + per-core host_processor_info + getloadavg
+│   ├── CoreTier.swift           # which apps used each kind of core, built from CoreUsage + ProcStat
 │   ├── MemoryMonitor.swift      # host_statistics64 HOST_VM_INFO64 + vm.swapusage + swap-in/out rates
 │   ├── NetworkMonitor.swift     # getifaddrs + if_data; per-iface IPs gated to detail tier
 │   ├── WiFiMonitor.swift        # CoreWLAN: SSID, RSSI, channel/band/width, txRate
 │   ├── DiskMonitor.swift        # IOKit IOBlockStorageDriver + per-volume capacity + diskutil SMART
 │   ├── BatteryMonitor.swift     # IOPowerSources + AppleSmartBattery registry
+│   ├── EnergyMonitor.swift      # wall energy per day on Macs without a battery (AppleSmartBattery PowerTelemetryData), UserDefaults-backed
 │   ├── ProcessMonitor.swift     # libproc: proc_listpids + PROC_PIDTASKALLINFO + rusage
 │   ├── NetworkProcessMonitor.swift  # spawns `nettop` and parses per-process bytes_in/out
 │   ├── TemperatureMonitor.swift # private IOHIDEventSystemClient: CPU/GPU/SOC thermal sensors
@@ -68,13 +70,13 @@ apps/macos/Sources/MacStats/
 └── Views/
     ├── SingleMetricLabel.swift     # one metric in the menu bar (icon above compact value)
     ├── MenuBarContentView.swift    # dropdown / popover content (header + sections + prefs + quit)
-    ├── MenuBarPrefsView.swift      # 3-col grid of checkboxes for which metrics show in bar
+    ├── MenuBarPrefsView.swift      # checkbox grids: metrics in the bar, icons that open the dropdown, dropdown sections
     ├── TopProcessesView.swift      # tabbed top processes (CPU/RAM/Disk/Network/Energy)
     ├── MainWindowView.swift        # sidebar nav (Overview / Hardware / Activity)
     ├── PaneKit.swift               # shared pane primitives: PaneHeader, MetricCard, AreaSpark, DualAreaSpark, ScaleHelper
     └── Panes/
         ├── DashboardPane.swift     # at-a-glance card grid (cpu, mem, network, disk, battery, temperature) + top CPU processes
-        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Temperature / Fans + LeaderList
+        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Energy / Temperature / Fans + LeaderList
         └── ProcessesPane.swift     # full filterable / sortable process table
 
 apps/macos/Resources/
@@ -121,11 +123,12 @@ When the popover opens, `setDetailSamplingEnabled(true)` also calls `refresh(for
 
 ### Menu bar rendering
 
-- **One `NSStatusItem` per metric** (CPU, GPU, Temperature, RAM, Disk, Network, plus `appIcon` — seven total `BarMetric` cases). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
+- **One `NSStatusItem` per metric** (CPU, GPU, Temperature, RAM, Disk, Network, Energy, plus `appIcon` — eight total `BarMetric` cases; Energy shows the last minute's average watts and is offered only where `EnergyMonitor.isSupported`). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
 - All items are **created once at launch** and toggled via `item.isVisible` when the user checks/unchecks a metric. Recreating items on every toggle turned out to be flaky (items occasionally failed to reappear).
 - Items share **one `NSPopover`** (`behavior = .transient`, no animation). Clicking any item's button opens the popover anchored to that button.
+- Settings → Dropdown picks which icons open the popover (the rest open the main window, so the app stays reachable with all of them off) and which `DropdownSection`s it shows. `DisplayPreferences` stores only the exceptions (`dropdown.windowIcons`, `dropdown.hiddenSections`), so new icons and sections start on.
 - Popover closes on outside click via a **global `NSEvent.addGlobalMonitorForEvents`** monitor for `leftMouseDown`/`rightMouseDown`. `.transient` alone is unreliable, especially when items get hidden.
-- Menu bar label uses `Font.system(size: 9, weight: .bold).monospacedDigit()` with compact suffixes (`99%`, `9.9G`, `1.2M`, `65°`) and fixed-width frames per metric.
+- Menu bar label is the icon followed by the value in `Font.system(size: 13, weight: .medium).monospacedDigit()`, with compact integer-only suffixes (`99%`, `11GB`, `512K`, `3M`, `65°`). Each item reserves the width of a typical value and right-aligns the text in it, so items don't shift as digits change and the gaps between them stay equal. A longer value (`100%`) widens its item through `StatusBarController.fitLength`, which only shrinks it back once the popover is closed (shrinking an anchored item moves the popover).
 
 ### Freezing the menu bar while the popover is open
 
@@ -174,20 +177,20 @@ On Intel Macs (or any system without IOHID temperature services), `services.isEm
 
 ### `proc_pid_rusage` pointer shape
 
-Darwin headers declare `typedef void *rusage_info_t;` and `int proc_pid_rusage(int, int, rusage_info_t *)`. The `rusage_info_t *` is misleading — the kernel writes struct data **directly** to the passed pointer, not through double indirection. The struct is `rusage_info_v2`.
+Darwin headers declare `typedef void *rusage_info_t;` and `int proc_pid_rusage(int, int, rusage_info_t *)`. The `rusage_info_t *` is misleading — the kernel writes struct data **directly** to the passed pointer, not through double indirection. The struct is `rusage_info_v6` (macOS 13+).
 
-In Swift this imports as `UnsafeMutablePointer<rusage_info_t?>`. Passing `&someStruct` naively causes the kernel to overrun the stack (`__stack_chk_fail` / SIGABRT) because the kernel writes ~144 bytes starting at the "pointer variable" rather than at the struct.
+In Swift this imports as `UnsafeMutablePointer<rusage_info_t?>`. Passing `&someStruct` naively causes the kernel to overrun the stack (`__stack_chk_fail` / SIGABRT) because the kernel writes ~460 bytes starting at the "pointer variable" rather than at the struct.
 
 `ProcessMonitor` allocates the buffer **once** in the initializer (`rusageBuffer`) and reuses it for every PID each tick, rather than allocating per call:
 
 ```swift
 private let rusageBuffer = UnsafeMutableRawPointer.allocate(
-    byteCount: max(MemoryLayout<rusage_info_v2>.size, 4096),
+    byteCount: max(MemoryLayout<rusage_info_v6>.size, 4096),
     alignment: 16
 )
 
 let casted = UnsafeMutablePointer<rusage_info_t?>(OpaquePointer(rusageBuffer))
-let ret = proc_pid_rusage(pid, RUSAGE_INFO_V2, casted)
+let ret = proc_pid_rusage(pid, RUSAGE_INFO_V6, casted)
 ```
 
 The `OpaquePointer` cast is load-bearing. Keep both the single shared heap buffer and the cast if you refactor.

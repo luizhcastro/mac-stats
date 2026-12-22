@@ -32,6 +32,8 @@ final class BatteryMonitor {
         )
     }
 
+    static let isSupported = BatteryMonitor().sample().hasBattery
+
     func sample() -> Sample {
         var sample = Sample.empty
 

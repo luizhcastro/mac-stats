@@ -1,8 +1,22 @@
 import Foundation
 import Darwin
+import IOKit
 
 enum CoreCluster: UInt8, Sendable {
+    /// The fastest cores, the slower ones, and chips that have a single kind.
     case performance, efficiency, unified
+
+    /// Apple's own name: an M5 Pro has "Super" and "Performance" cores.
+    var label: String {
+        switch self {
+        case .performance: return Self.fastName
+        case .efficiency: return Self.slowName
+        case .unified: return "Cores"
+        }
+    }
+
+    private static let fastName = CPUMonitor.sysctlString("hw.perflevel0.name") ?? "Performance"
+    private static let slowName = CPUMonitor.sysctlString("hw.perflevel1.name") ?? "Efficiency"
 }
 
 struct CoreUsage: Sendable {
@@ -46,25 +60,7 @@ final class CPUMonitor {
         sysctlbyname("hw.logicalcpu", &logical, &lsize, nil, 0)
         let total = Int(max(logical, 1))
 
-        var perfCount: Int32 = 0
-        var effCount: Int32 = 0
-        var psize = MemoryLayout<Int32>.size
-        var esize = MemoryLayout<Int32>.size
-        let perfOK = sysctlbyname("hw.perflevel0.physicalcpu", &perfCount, &psize, nil, 0) == 0
-        let effOK = sysctlbyname("hw.perflevel1.physicalcpu", &effCount, &esize, nil, 0) == 0
-
-        if perfOK && effOK && perfCount > 0 {
-            let physicalSum = Int(perfCount) + Int(effCount)
-            let smt = max(1, total / max(physicalSum, 1))
-            var arr: [CoreCluster] = []
-            arr.reserveCapacity(total)
-            for _ in 0..<(Int(perfCount) * smt) { arr.append(.performance) }
-            for _ in 0..<(Int(effCount) * smt) { arr.append(.efficiency) }
-            while arr.count < total { arr.append(.unified) }
-            self.coreClusters = arr
-        } else {
-            self.coreClusters = Array(repeating: .unified, count: total)
-        }
+        coreClusters = Self.clusters(count: total)
 
         var freq: UInt64 = 0
         var fsize = MemoryLayout<UInt64>.size
@@ -73,6 +69,50 @@ final class CPUMonitor {
         } else {
             self.nominalFrequencyMHz = nil
         }
+    }
+
+    /// "Apple M5 Pro".
+    static let brand = sysctlString("machdep.cpu.brand_string")
+
+    /// "M5 Pro". nil on Intel, whose brand string is a whole sentence.
+    static let chipName = brand.flatMap {
+        $0.hasPrefix("Apple ") ? String($0.dropFirst(6)) : nil
+    }
+
+    static func sysctlString(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
+        return String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    /// Reads each core's kind from the device tree, because the numbering
+    /// doesn't put the fast cores first: on an M5 Pro they are the last five.
+    private static func clusters(count: Int) -> [CoreCluster] {
+        let unified = [CoreCluster](repeating: .unified, count: count)
+        var fastCount: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("hw.perflevel0.logicalcpu", &fastCount, &size, nil, 0) == 0, fastCount < count else { return unified }
+
+        let cpus = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/cpus")
+        guard cpus != 0 else { return unified }
+        defer { IOObjectRelease(cpus) }
+        var iterator: io_iterator_t = 0
+        guard IORegistryEntryGetChildIterator(cpus, "IODeviceTree", &iterator) == KERN_SUCCESS else { return unified }
+        defer { IOObjectRelease(iterator) }
+
+        var clusters = unified
+        while case let cpu = IOIteratorNext(iterator), cpu != 0 {
+            defer { IOObjectRelease(cpu) }
+            func property(_ key: String) -> Any? {
+                IORegistryEntryCreateCFProperty(cpu, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+            }
+            guard let id = property("logical-cpu-id") as? Int, clusters.indices.contains(id),
+                  let type = property("cluster-type") as? Data else { continue }
+            clusters[id] = type.first == UInt8(ascii: "P") ? .performance : .efficiency
+        }
+        return clusters.filter { $0 == .performance }.count == Int(fastCount) ? clusters : unified
     }
 
     func sample(includeCores: Bool = true) -> Sample {
