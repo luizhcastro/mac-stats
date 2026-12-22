@@ -72,15 +72,22 @@ final class StatusBarController {
                 host.heightAnchor.constraint(equalToConstant: NSStatusBar.system.thickness)
             ])
 
-            host.layoutSubtreeIfNeeded()
-            let fitting = max(host.intrinsicContentSize.width, host.fittingSize.width)
-            item.length = fitting
+            fitLength(of: item)
 
             button.target = self
             button.action = #selector(statusItemClicked(_:))
 
             statusItems[metric] = item
         }
+    }
+
+    /// Only grows while the popover is open: shrinking the item would move it.
+    private func fitLength(of item: NSStatusItem) {
+        guard let host = item.button?.subviews.first else { return }
+        host.layoutSubtreeIfNeeded()
+        let fitting = max(host.intrinsicContentSize.width, host.fittingSize.width)
+        guard fitting > item.length || (fitting < item.length && !popover.isShown) else { return }
+        item.length = fitting
     }
 
     private func applyVisibility() {
@@ -97,7 +104,13 @@ final class StatusBarController {
         for metric in snapshot.selected where metric != .appIcon {
             guard let model = labelModels[metric] else { continue }
             let text = SingleMetricLabel.text(for: metric, in: snap)
-            if model.text != text { model.text = text }
+            guard model.text != text else { continue }
+            let resized = model.text.count != text.count
+            model.text = text
+            if resized, let item = statusItems[metric] {
+                // SwiftUI lays the new text out on the next runloop pass.
+                DispatchQueue.main.async { [weak self] in self?.fitLength(of: item) }
+            }
         }
     }
 
@@ -116,6 +129,11 @@ final class StatusBarController {
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
         let metric = statusItems.first { $0.value.button === sender }?.key ?? .cpu
+        guard !prefs.windowIcons.contains(metric) else {
+            if popover.isShown { closePopover() }
+            openWindow()
+            return
+        }
         guard popover.isShown else {
             openPopover(anchoredTo: sender, focus: metric)
             return
@@ -190,6 +208,7 @@ final class StatusBarController {
             self.pendingSnapshot = nil
             self.applySnapshot(pending)
         }
+        for item in self.statusItems.values { self.fitLength(of: item) }
     }
 }
 
