@@ -26,6 +26,7 @@ Activity Monitor is heavy and buried in `/Applications/Utilities`; iStat Menus i
 - **Energy history** — on Macs without a battery, kWh drawn from the outlet per day for the last 30 days, and whether that is a lot. It starts recording when you install it; the days stay on your Mac.
 - **Cheap when idle** — the expensive probes (process list, battery, volume capacity, temperature, GPU, fans, Wi-Fi, `nettop`) only run while some view needs them. Idle sits around 76 MB and ~0.5 % CPU.
 - **Settings** — last tab in the main window sidebar: what shows in the menu bar, which icons open the dropdown and what it contains, and whether MacStats appears in the Dock (off by default).
+- **Cores** — a drawing of your chip with every core lit by its load, and the apps that used each kind of core. Under CPU in the dropdown and the main window.
 - **Native and offline** — Swift 6 + SwiftUI + AppKit, no dependencies, no accounts, no telemetry. The only outbound call is the public-IP lookup in the Wi-Fi pane.
 
 ## Install

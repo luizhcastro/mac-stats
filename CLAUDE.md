@@ -56,6 +56,7 @@ apps/macos/Sources/MacStats/
 ├── AudioMixer.swift             # per-app volume (macOS 14.4+): CoreAudio process tap + private aggregate + gain IOProc
 ├── Monitors/                    # stateless-ish samplers, one per hardware domain
 │   ├── CPUMonitor.swift         # aggregate host_statistics + per-core host_processor_info + getloadavg
+│   ├── CoreTier.swift           # which apps used each kind of core, built from CoreUsage + ProcStat
 │   ├── MemoryMonitor.swift      # host_statistics64 HOST_VM_INFO64 + vm.swapusage + swap-in/out rates
 │   ├── NetworkMonitor.swift     # getifaddrs + if_data; per-iface IPs gated to detail tier
 │   ├── WiFiMonitor.swift        # CoreWLAN: SSID, RSSI, channel/band/width, txRate
@@ -72,6 +73,7 @@ apps/macos/Sources/MacStats/
 └── Views/
     ├── SingleMetricLabel.swift     # one metric in the menu bar; reads a MetricLabelModel that StatusBarController updates only when the text changes
     ├── MenuBarContentView.swift    # dropdown / popover content (header + collapsible PopoverSections + quit); expanded state in `popover.expanded.<key>`, host uses `sizingOptions = .preferredContentSize` so toggling resizes the popover. Menu bar prefs live only in Settings.
+    ├── ChipView.swift              # CoreMap: line drawing of the chip with each core lit by its load + apps per kind of core (dropdown "Cores" + CPU pane)
     ├── MenuBarPrefsView.swift      # checkbox grids: metrics in the bar, icons that open the dropdown, dropdown sections
     ├── TopProcessesView.swift      # tabbed top processes (CPU/RAM/Disk/Network/Energy)
     ├── EnergyVerdict.swift         # low / moderate / high energy use on a fridge-based kWh-a-month scale (dropdown section + Energy pane)
@@ -103,7 +105,7 @@ Sampling is split into three tiers to keep idle cost low:
 
 - **Always-on, cheap**: CPU aggregate, memory + swap (sysctl), network aggregate counters (allocation-free `getifaddrs` walk, no per-interface structs), disk I/O rate (cached `IOBlockStorageDriver` services, 30 s re-enumeration + immediate refresh when a cached service dies; counters read via `CFDictionaryGetValue`, no dict bridging), thermal pressure (`ProcessInfo.thermalState`). Every tick. Wall energy (one IORegistry read plus a small UserDefaults write) every 60 ticks, matching the driver's own update rate. The 1 s loop sleeps with 100 ms tolerance so the kernel can coalesce timer wakeups.
 - **Detail (popover + window), expensive**: battery (IOKit power source query), process list (iterating every PID + `proc_pidinfo` + rusage), per-volume capacity (`URL.resourceValues` XPC), temperature (IOHID event copy, read off the actor on a utility queue), CPU history series.
-- **Window detail (main window only)**: per-core CPU (`host_processor_info`), per-interface IPv4 / IPv6 (`inet_ntop`, fe80 skipped on raw bytes), Wi-Fi info (CoreWLAN), GPU stats (IOAccelerator copy), fan readings (SMC user client), SMART (`diskutil info -plist` spawn, hourly), public IP (HTTPS request), full history. The popover never shows these.
+- **Window detail (main window only)**: per-interface IPv4 / IPv6 (`inet_ntop`, fe80 skipped on raw bytes), Wi-Fi info (CoreWLAN), GPU stats (IOAccelerator copy), fan readings (SMC user client), SMART (`diskutil info -plist` spawn, hourly), public IP (HTTPS request), full history. The popover never shows these. Per-core CPU (`host_processor_info`) is in the detail tier, because the dropdown draws the cores.
 
 `SystemStats` exposes four independent **refcount** APIs instead of plain on/off setters:
 
@@ -220,23 +222,29 @@ Macs without a battery still run the `AppleSmartBattery` driver, and its `PowerT
 
 ### `proc_pid_rusage` pointer shape
 
-Darwin headers declare `typedef void *rusage_info_t;` and `int proc_pid_rusage(int, int, rusage_info_t *)`. The `rusage_info_t *` is misleading — the kernel writes struct data **directly** to the passed pointer, not through double indirection. The struct is `rusage_info_v2`.
+Darwin headers declare `typedef void *rusage_info_t;` and `int proc_pid_rusage(int, int, rusage_info_t *)`. The `rusage_info_t *` is misleading — the kernel writes struct data **directly** to the passed pointer, not through double indirection. The struct is `rusage_info_v6` (macOS 13+).
 
-In Swift this imports as `UnsafeMutablePointer<rusage_info_t?>`. Passing `&someStruct` naively causes the kernel to overrun the stack (`__stack_chk_fail` / SIGABRT) because the kernel writes ~144 bytes starting at the "pointer variable" rather than at the struct.
+In Swift this imports as `UnsafeMutablePointer<rusage_info_t?>`. Passing `&someStruct` naively causes the kernel to overrun the stack (`__stack_chk_fail` / SIGABRT) because the kernel writes ~460 bytes starting at the "pointer variable" rather than at the struct.
 
 `ProcessMonitor` allocates the buffer **once** in the initializer (`rusageBuffer`) and reuses it for every PID each tick, rather than allocating per call:
 
 ```swift
 private let rusageBuffer = UnsafeMutableRawPointer.allocate(
-    byteCount: max(MemoryLayout<rusage_info_v2>.size, 4096),
+    byteCount: max(MemoryLayout<rusage_info_v6>.size, 4096),
     alignment: 16
 )
 
 let casted = UnsafeMutablePointer<rusage_info_t?>(OpaquePointer(rusageBuffer))
-let ret = proc_pid_rusage(pid, RUSAGE_INFO_V2, casted)
+let ret = proc_pid_rusage(pid, RUSAGE_INFO_V6, casted)
 ```
 
 The `OpaquePointer` cast is load-bearing. Keep both the single shared heap buffer and the cast if you refactor.
+
+### Apps per kind of core
+
+macOS doesn't tell which core a process runs on: `proc_threadinfo` and `thread_info` have no CPU number, and the tracing that does (`ktrace`, `powermetrics`) needs root. `rusage_info_v6` does split a process's CPU time by kind of core (`ri_user_ptime` + `ri_system_ptime` is the time on the fastest kind, `hw.perflevel0`), so `CoreTier` lists apps per kind, never per core. Percentages are of that kind's capacity and add up to its load; "Other" is the rest: the kernel, the processes `proc_pid_rusage` refuses, and the ones that end before a sample sees them (a build or a video render spawns plenty). A process that started since the last sample has no earlier reading, but its whole CPU time belongs to the interval, so `ProcessMonitor` counts it. Core loads are averaged over the same ticks as the process rates so the sum holds.
+
+Core numbers don't start with the fast ones: an M5 Pro has its Super cores at 10–14. `CPUMonitor.clusters` reads `cluster-type` (`P` is always `hw.perflevel0`) and `logical-cpu-id` from `IODeviceTree:/cpus`, and falls back to a single kind if the count disagrees with `hw.perflevel0.logicalcpu`. Names come from `hw.perflevelN.name`.
 
 ### `proc_listpids` slack
 
