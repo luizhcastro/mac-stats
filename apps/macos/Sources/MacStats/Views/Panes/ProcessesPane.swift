@@ -5,6 +5,15 @@ enum ProcSortKey: String, CaseIterable {
     case name, pid, cpu, memory, diskRead, diskWrite, netIn, netOut
 }
 
+/// Fixed column widths. With the 48 pt of side padding they leave the name about
+/// 90 pt in the narrowest window (760 pt, 200 pt sidebar).
+private enum Column {
+    static let pid: CGFloat = 44
+    static let cpu: CGFloat = 56
+    static let memory: CGFloat = 70
+    static let rate: CGFloat = 62
+}
+
 struct ProcessesPane: View {
     @ObservedObject var stats: SystemStats
     @State private var query: String = ""
@@ -104,13 +113,13 @@ struct ProcessesPane: View {
     private var tableHeader: some View {
         HStack(spacing: 0) {
             headerCell("Name", key: .name, width: nil, align: .leading)
-            headerCell("PID", key: .pid, width: 70, align: .trailing)
-            headerCell("CPU", key: .cpu, width: 70, align: .trailing)
-            headerCell("Memory", key: .memory, width: 100, align: .trailing)
-            headerCell("Disk R", key: .diskRead, width: 90, align: .trailing)
-            headerCell("Disk W", key: .diskWrite, width: 90, align: .trailing)
-            headerCell("Net In", key: .netIn, width: 90, align: .trailing)
-            headerCell("Net Out", key: .netOut, width: 90, align: .trailing)
+            headerCell("PID", key: .pid, width: Column.pid, align: .trailing)
+            headerCell("CPU", key: .cpu, width: Column.cpu, align: .trailing)
+            headerCell("Memory", key: .memory, width: Column.memory, align: .trailing)
+            headerCell("Disk R", key: .diskRead, width: Column.rate, align: .trailing)
+            headerCell("Disk W", key: .diskWrite, width: Column.rate, align: .trailing)
+            headerCell("Net In", key: .netIn, width: Column.rate, align: .trailing)
+            headerCell("Net Out", key: .netOut, width: Column.rate, align: .trailing)
         }
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(.secondary)
@@ -242,27 +251,27 @@ private struct ProcessRowView: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(verbatim: "\(row.pid)")
                 .monospacedDigit()
-                .frame(width: 70, alignment: .trailing)
+                .frame(width: Column.pid, alignment: .trailing)
             Text(String(format: "%.2f%%", row.cpuPercent))
                 .monospacedDigit()
-                .frame(width: 70, alignment: .trailing)
+                .frame(width: Column.cpu, alignment: .trailing)
             Text(Fmt.bytes(row.memoryBytes))
                 .monospacedDigit()
-                .frame(width: 100, alignment: .trailing)
-            Text(Fmt.compactRate(row.diskRead))
-                .monospacedDigit()
-                .frame(width: 90, alignment: .trailing)
-            Text(Fmt.compactRate(row.diskWrite))
-                .monospacedDigit()
-                .frame(width: 90, alignment: .trailing)
-            Text(Fmt.compactRate(row.netIn))
-                .monospacedDigit()
-                .frame(width: 90, alignment: .trailing)
-            Text(Fmt.compactRate(row.netOut))
-                .monospacedDigit()
-                .frame(width: 90, alignment: .trailing)
+                .frame(width: Column.memory, alignment: .trailing)
+            rate(row.diskRead)
+            rate(row.diskWrite)
+            rate(row.netIn)
+            rate(row.netOut)
         }
         .font(.system(size: 12))
+    }
+
+    private func rate(_ bytesPerSec: Double) -> some View {
+        Text(Fmt.compactRate(bytesPerSec))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(width: Column.rate, alignment: .trailing)
     }
 }
 

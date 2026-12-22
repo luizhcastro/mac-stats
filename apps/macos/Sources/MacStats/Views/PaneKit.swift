@@ -205,15 +205,16 @@ struct Skeleton: ViewModifier {
     @State private var dimmed = false
 
     func body(content: Content) -> some View {
+        // Only the opacity may repeat: `withAnimation` here would also catch the
+        // window's first layout and swing it back and forth forever.
         content
             .redacted(reason: .placeholder)
+            .transaction { $0.animation = nil }
             .opacity(dimmed ? 0.45 : 1)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dimmed)
             .allowsHitTesting(false)
             .accessibilityLabel("Loading")
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dimmed = true }
-            }
+            .onAppear { dimmed = !reduceMotion }
     }
 
     /// Process-like names of varying length, so the grey bars don't all match.
