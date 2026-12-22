@@ -143,7 +143,7 @@ Restraint first (Emil Kowalski's gate: frequency, purpose, <300 ms, never on dat
 
 ### Liquid Glass (macOS 26)
 
-The main window is opaque and only its sidebar is glass, which the SDK provides: with a see-through window, whatever is behind an active window bleeds into the numbers and charts. `MetricCard` and the Processes filter field use `View.glassSurface(cornerRadius:)` (`PaneKit.swift`), which applies `.glassEffect` on 26 and falls back to the flat control background + hairline on 13–15. The popover gets system glass from the SDK too, with no code.
+The main window is opaque and only its sidebar is glass, which the SDK provides: with a see-through window, whatever is behind an active window bleeds into the numbers and charts. `MetricCard` and the Processes filter field use `View.cardSurface(cornerRadius:)` (`PaneKit.swift`), the flat control background + hairline on every version: `.glassEffect` would show what is behind the window even though the window is opaque. The popover gets system glass from the SDK too, with no code.
 
 ### Freezing the menu bar while the popover is open
 

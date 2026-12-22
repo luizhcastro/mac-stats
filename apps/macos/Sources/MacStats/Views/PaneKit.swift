@@ -68,21 +68,17 @@ struct MetricCard<Content: View>: View {
             content
         }
         .padding(16)
-        .glassSurface(cornerRadius: 12)
+        .cardSurface(cornerRadius: 12)
     }
 }
 
 extension View {
-    /// Liquid Glass on macOS 26+, flat control background with hairline below.
-    @ViewBuilder
-    func glassSurface(cornerRadius: CGFloat) -> some View {
+    /// Flat control background with a hairline. Not glass: a glass card shows
+    /// what is behind the window even when the window itself is opaque.
+    func cardSurface(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26, *) {
-            glassEffect(.regular, in: shape)
-        } else {
-            background(shape.fill(Color(nsColor: .controlBackgroundColor)))
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
-        }
+        return background(shape.fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
     }
 }
 
