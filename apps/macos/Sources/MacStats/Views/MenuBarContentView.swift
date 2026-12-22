@@ -38,6 +38,7 @@ struct MenuBarContentView: View {
     private func isVisible(_ section: DropdownSection) -> Bool {
         guard !prefs.hiddenSections.contains(section) else { return false }
         switch section {
+        case .gpu: return stats.gpu.hasReadings
         case .temperature: return stats.temperature.hasReadings
         case .battery: return stats.battery.hasBattery
         case .energy: return stats.energy.hasReadings
@@ -49,6 +50,7 @@ struct MenuBarContentView: View {
     private func content(of section: DropdownSection) -> some View {
         switch section {
         case .cpu: cpuSection
+        case .gpu: gpuSection
         case .temperature: temperatureSection
         case .memory: memorySection
         case .network: networkSection
@@ -147,6 +149,33 @@ struct MenuBarContentView: View {
             } detail: {
                 CoreMap(cores: stats.cpu.cores, tiers: stats.processLeaders.coreTiers)
             }
+        }
+    }
+
+    private var gpuSection: some View {
+        PopoverSection("gpu", expandedByDefault: false) {
+            HStack {
+                Label("GPU", systemImage: "display")
+                    .font(.headline)
+                    .fixedSize()
+                Spacer()
+                Text(Fmt.percent(stats.gpu.utilizationPercent))
+                    .monospacedDigit()
+            }
+        } detail: {
+            HStack(spacing: 10) {
+                Text("renderer \(Fmt.percent(stats.gpu.rendererUtilizationPercent))")
+                Text("tiler \(Fmt.percent(stats.gpu.tilerUtilizationPercent))")
+                if stats.gpu.vramUsedBytes > 0 {
+                    Text("VRAM \(Fmt.bytes(stats.gpu.vramUsedBytes))")
+                }
+                if stats.temperature.gpuCelsius > 0 {
+                    Text(Self.tempText(stats.temperature.gpuCelsius))
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
         }
     }
 

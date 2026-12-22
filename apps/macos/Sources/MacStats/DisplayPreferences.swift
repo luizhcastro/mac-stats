@@ -3,7 +3,7 @@ import Combine
 import AppKit
 
 enum BarMetric: String, CaseIterable, Identifiable, Codable {
-    case cpu, temperature, ram, disk, network, energy, appIcon
+    case cpu, gpu, temperature, ram, disk, network, energy, appIcon
 
     /// Metrics this Mac can show.
     static let available = allCases.filter { $0 != .energy || EnergyMonitor.isSupported }
@@ -12,6 +12,7 @@ enum BarMetric: String, CaseIterable, Identifiable, Codable {
     var label: String {
         switch self {
         case .cpu: return "CPU"
+        case .gpu: return "GPU"
         case .temperature: return "Temp"
         case .ram: return "RAM"
         case .disk: return "Disk"
@@ -23,6 +24,7 @@ enum BarMetric: String, CaseIterable, Identifiable, Codable {
     var icon: String {
         switch self {
         case .cpu: return "cpu"
+        case .gpu: return "display"
         case .temperature: return "thermometer"
         case .ram: return "memorychip"
         case .disk: return "internaldrive"
@@ -35,7 +37,7 @@ enum BarMetric: String, CaseIterable, Identifiable, Codable {
 
 /// Sections of the dropdown, in display order.
 enum DropdownSection: String, CaseIterable, Identifiable {
-    case cpu, temperature, memory, network, disk, battery, energy, sound, processes
+    case cpu, gpu, temperature, memory, network, disk, battery, energy, sound, processes
 
     /// Sections this Mac can show.
     static let available = allCases.filter {
@@ -53,6 +55,7 @@ enum DropdownSection: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .cpu: return "CPU"
+        case .gpu: return "GPU"
         case .temperature: return "Temperature"
         case .memory: return "Memory"
         case .network: return "Network"
@@ -66,6 +69,7 @@ enum DropdownSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .cpu: return "cpu"
+        case .gpu: return "display"
         case .temperature: return "thermometer"
         case .memory: return "memorychip"
         case .network: return "network"
@@ -84,7 +88,7 @@ final class DisplayPreferences: ObservableObject {
     private let dockKey = "dock.icon"
     private let windowIconsKey = "dropdown.windowIcons"
     private let hiddenSectionsKey = "dropdown.hiddenSections"
-    private static let order: [BarMetric] = [.cpu, .temperature, .ram, .disk, .network, .energy, .appIcon]
+    private static let order: [BarMetric] = [.cpu, .gpu, .temperature, .ram, .disk, .network, .energy, .appIcon]
 
     @Published private(set) var selected: [BarMetric] = [.cpu]
 

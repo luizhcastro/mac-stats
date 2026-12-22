@@ -97,8 +97,8 @@ apps/web/                       # landing page (Vite + React + TypeScript + Tail
 
 Sampling is split into two tiers to keep idle cost low:
 
-- **Always-on, cheap**: CPU (aggregate + per-core), memory + swap (sysctl), network aggregate counters, disk I/O rate, thermal pressure (`ProcessInfo.thermalState`). Every tick.
-- **Detail-only, expensive**: battery (IOKit power source query), full process list (iterating every PID + `proc_pidinfo` + rusage), per-volume capacity / SMART (`URL.resourceValues` XPC + `diskutil info -plist` spawn), per-interface IPv4 / IPv6 enrichment (`getnameinfo`), Wi-Fi info (CoreWLAN), GPU stats (IOAccelerator copy), fan readings (SMC user client), temperature (IOHID event copy across all sensors), public IP (HTTPS request).
+- **Always-on, cheap**: CPU (aggregate + per-core), memory + swap (sysctl), network aggregate counters, disk I/O rate, GPU utilization (one IORegistry copy, ~0.03 ms on an M5 Pro; the driver averages since the previous read, so `GPUMonitor` repeats its last result when called again within 0.5 s), thermal pressure (`ProcessInfo.thermalState`). Every tick.
+- **Detail-only, expensive**: battery (IOKit power source query), full process list (iterating every PID + `proc_pidinfo` + rusage), per-volume capacity / SMART (`URL.resourceValues` XPC + `diskutil info -plist` spawn), per-interface IPv4 / IPv6 enrichment (`getnameinfo`), Wi-Fi info (CoreWLAN), fan readings (SMC user client), temperature (IOHID event copy across all sensors), public IP (HTTPS request).
 
 `SystemStats` exposes three independent **refcount** APIs instead of plain on/off setters:
 
@@ -114,7 +114,7 @@ Additional cadences inside the detail tier:
 - Processes: every 2 ticks when detail sampling is on.
 - Volume stats: cached for 30 s; SMART per disk cached for 5 min.
 - Temperature: every 5 ticks (~5 s) — `lastTemperatureSampleTick`. CPU temp is pushed into a 60-sample ring every tick (repeats last sample) so the sparkline is smooth. Sampling is also kept alive outside the detail tier when the user has the temperature metric selected in the menu bar (`StatusBarController` calls `setTemperatureAlwaysOn(true)` on prefs change), so a visible status item stays current even with the popover and main window closed.
-- GPU + Fans: every 5 ticks (~5 s) — `lastGPUSampleTick` / `lastFansSampleTick`. Both fail-closed (`hasReadings = false`) on hardware that doesn't expose the sensors, and the sidebar entry hides itself.
+- Fans: every 5 ticks (~5 s) — `lastFansSampleTick`. GPU and fans fail-closed (`hasReadings = false`) on hardware that doesn't expose the sensors, and the sidebar entry hides itself.
 - Public IP: kicked from the actor as a detached `Task` when the cache is older than 10 min; `applyPublicIP(_:)` writes back through actor isolation.
 
 Long-window history: each "rate" metric (CPU, memory %, network in/out, disk read/write, temperature) is fed into a `MetricRings` bundle that keeps three rings — 60 samples @ 1 Hz (`minute`), 360 samples @ 10 s (`hour`), and 1440 samples @ 1 min (`day`) — using rolling-average downsampling. Panes use a `HistoryRangePicker` to switch the rendered series.
@@ -123,7 +123,7 @@ When the popover opens, `setDetailSamplingEnabled(true)` also calls `refresh(for
 
 ### Menu bar rendering
 
-- **One `NSStatusItem` per metric** (CPU, Temperature, RAM, Disk, Network, Energy, plus `appIcon` — seven total `BarMetric` cases; Energy shows the last minute's average watts and is offered only where `EnergyMonitor.isSupported`). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
+- **One `NSStatusItem` per metric** (CPU, GPU, Temperature, RAM, Disk, Network, Energy, plus `appIcon` — eight total `BarMetric` cases; Energy shows the last minute's average watts and is offered only where `EnergyMonitor.isSupported`). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
 - All items are **created once at launch** and toggled via `item.isVisible` when the user checks/unchecks a metric. Recreating items on every toggle turned out to be flaky (items occasionally failed to reappear).
 - Items share **one `NSPopover`** (`behavior = .transient`, no animation). Clicking any item's button opens the popover anchored to that button.
 - Settings → Dropdown picks which icons open the popover (the rest open the main window, so the app stays reachable with all of them off) and which `DropdownSection`s it shows. `DisplayPreferences` stores only the exceptions (`dropdown.windowIcons`, `dropdown.hiddenSections`), so new icons and sections start on.

@@ -24,7 +24,7 @@ struct TopProcessesView: View {
             case .disk: self = .disk
             case .network: self = .network
             case .energy: self = .energy
-            case .cpu, .temperature, .appIcon: self = .cpu
+            case .cpu, .gpu, .temperature, .appIcon: self = .cpu
             }
         }
     }
