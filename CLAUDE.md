@@ -74,6 +74,7 @@ apps/macos/Sources/MacStats/
     ├── MenuBarContentView.swift    # dropdown / popover content (header + collapsible PopoverSections + quit); expanded state in `popover.expanded.<key>`, host uses `sizingOptions = .preferredContentSize` so toggling resizes the popover. Menu bar prefs live only in Settings.
     ├── MenuBarPrefsView.swift      # 3-col grid of checkboxes for which metrics show in bar
     ├── TopProcessesView.swift      # tabbed top processes (CPU/RAM/Disk/Network/Energy)
+    ├── EnergyVerdict.swift         # low / moderate / high energy use on a fridge-based kWh-a-month scale (dropdown section + Energy pane)
     ├── MixerView.swift             # per-app volume rows (popover "Sound" section) + SoundPane (sidebar)
     ├── MainWindowView.swift        # sidebar nav (Overview / Hardware / Activity)
     ├── PaneKit.swift               # shared pane primitives: Motion (spring + reveal tokens), SlidingSegmented, PaneHeader, MetricCard, SparkShape, AreaSpark, DualAreaSpark, CenteredSpark, ScaleHelper
@@ -209,7 +210,9 @@ On Intel Macs (or any system without IOHID temperature services), `services.isEm
 
 Macs without a battery still run the `AppleSmartBattery` driver, and its `PowerTelemetryData` keeps `AccumulatedWallEnergyEstimate` (µWh) since boot. `EnergyMonitor` stores the last counter it read plus watt-hours per local day in UserDefaults (`energy.history`) and adds the difference every minute.
 
-- **Failed reads count as zero.** `SystemPowerInAccumulatorCount` (good seconds) lags `SystemLoadAccumulatorCount` (all seconds), mostly under load: on an M5 Pro, 57 of 60 reads land in a quiet minute and as few as 3 in a busy one. Energy is scaled by `elapsed / sampled`, minute by minute. Against the SMC DC-in sensor (`PDTR`), that lands within 2% in quiet minutes and 8–21% low in busy ones.
+- **Failed reads count as zero.** `SystemPowerInAccumulatorCount` (good seconds) lags `SystemLoadAccumulatorCount` (all seconds), mostly under load: on an M5 Pro, 57 of 60 reads land in a quiet minute and as few as 3 in a busy one. Energy is scaled by `awake / sampled`, minute by minute. Against the SMC DC-in sensor (`PDTR`), that lands within 2% in quiet minutes and 8–21% low in busy ones.
+- **Asleep:** the driver's seconds include sleep (11.4 days counted against 10.5 awake on that Mac), so the time asleep is subtracted before scaling. Otherwise it would be filled in with the awake average.
+- **Is it a lot?** `EnergyVerdict` projects the long-run average (recorded full days or since boot, whichever is longer, at least a day) to kWh a month and places it between a one-door fridge (25) and a two-door frost-free one (57), Eletrobras figures published by Idec. The last minute never changes the level, because bursts barely move the bill.
 - **App closed:** the counter keeps going, so the next launch adds the difference, spread over the days in proportion to time.
 - **Reboot:** the counter restarts, so everything since boot is added. Only what was used between the last read and the shutdown is lost.
 - **Hidden with a battery** (`BatteryInstalled`), where the counter stops describing the whole machine once it runs unplugged.

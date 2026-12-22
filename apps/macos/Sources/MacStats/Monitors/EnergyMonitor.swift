@@ -18,21 +18,24 @@ final class EnergyMonitor {
         /// Average of the last minute; nil until the first one completes.
         var watts: Double?
         var bootWattHours: Double
+        /// Averages count the time asleep.
         var bootAverageWatts: Double
+        /// Over the recorded days or since startup, whichever is longer; nil under a day.
+        var averageWatts: Double?
         var hasReadings: Bool
 
         var totalWattHours: Double { days.reduce(0) { $0 + ($1.wattHours ?? 0) } }
 
-        static let empty = Sample(days: [], recordingSince: nil, watts: nil, bootWattHours: 0, bootAverageWatts: 0, hasReadings: false)
+        static let empty = Sample(days: [], recordingSince: nil, watts: nil, bootWattHours: 0, bootAverageWatts: 0, averageWatts: nil, hasReadings: false)
     }
 
     private struct Counter: Codable {
         var microwattHours: UInt64
         /// Seconds that contributed energy; failed sensor reads don't.
         var sampledSeconds: UInt64
-        var elapsedSeconds: UInt64
+        var awakeSeconds: UInt64
 
-        static let zero = Counter(microwattHours: 0, sampledSeconds: 0, elapsedSeconds: 0)
+        static let zero = Counter(microwattHours: 0, sampledSeconds: 0, awakeSeconds: 0)
 
         /// Average of the good reads, which stands in for the failed ones.
         var averageWatts: Double {
@@ -40,14 +43,14 @@ final class EnergyMonitor {
             return Double(microwattHours) / 1e6 * 3600 / Double(sampledSeconds)
         }
 
-        var wattHours: Double { averageWatts * Double(elapsedSeconds) / 3600 }
+        var wattHours: Double { averageWatts * Double(max(awakeSeconds, sampledSeconds)) / 3600 }
 
         func since(_ previous: Counter) -> Counter? {
             guard let energy = SamplingMath.delta(current: microwattHours, previous: previous.microwattHours),
                   let sampled = SamplingMath.delta(current: sampledSeconds, previous: previous.sampledSeconds),
-                  let elapsed = SamplingMath.delta(current: elapsedSeconds, previous: previous.elapsedSeconds)
+                  let awake = SamplingMath.delta(current: awakeSeconds, previous: previous.awakeSeconds)
             else { return nil }
-            return Counter(microwattHours: energy, sampledSeconds: sampled, elapsedSeconds: elapsed)
+            return Counter(microwattHours: energy, sampledSeconds: sampled, awakeSeconds: awake)
         }
     }
 
@@ -80,12 +83,20 @@ final class EnergyMonitor {
                 Day(date: $0, wattHours: recorded[Self.key(for: $0)])
             }
         }
+        let recordingSince = days.first { Self.key(for: $0.date) == recorded.keys.min() }?.date
+        let bootHours = max(now.timeIntervalSince(Self.bootTime()), 1) / 3600
+        let bootAverage = counter.wattHours / bootHours
+        // The first recorded day and today are partial.
+        let fullDays = days.dropLast().compactMap(\.wattHours).dropFirst(recordingSince == nil ? 0 : 1)
+        let recordedHours = Double(fullDays.count * 24)
+        let average = recordedHours > bootHours ? fullDays.reduce(0, +) / recordedHours : bootAverage
         return Sample(
             days: days,
-            recordingSince: days.first { Self.key(for: $0.date) == recorded.keys.min() }?.date,
+            recordingSince: recordingSince,
             watts: watts,
             bootWattHours: counter.wattHours,
-            bootAverageWatts: counter.averageWatts,
+            bootAverageWatts: bootAverage,
+            averageWatts: max(recordedHours, bootHours) < 24 ? nil : average,
             hasReadings: true
         )
     }
@@ -106,7 +117,7 @@ final class EnergyMonitor {
         // The driver publishes about once a minute; wait for a window with good reads.
         guard used.sampledSeconds > 0 else { return }
         // A window that covers time with the app closed says nothing about now.
-        watts = used.elapsedSeconds < 300 ? used.averageWatts : nil
+        watts = used.awakeSeconds < 300 ? used.averageWatts : nil
 
         var days = previous.days
         for part in Self.split(used.wattHours, from: rebooted ? boot : previous.readAt, to: now, calendar: .current) {
@@ -166,6 +177,9 @@ final class EnergyMonitor {
               let elapsed = telemetry["SystemLoadAccumulatorCount"] as? UInt64,
               energy > 0, sampled > 0, elapsed > 0
         else { return nil }
-        return Counter(microwattHours: energy, sampledSeconds: sampled, elapsedSeconds: elapsed)
+        // The driver's seconds include sleep, when the Mac draws next to nothing.
+        let uptime = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let asleep = (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - uptime) / 1_000_000_000
+        return Counter(microwattHours: energy, sampledSeconds: sampled, awakeSeconds: elapsed > asleep ? elapsed - asleep : 0)
     }
 }

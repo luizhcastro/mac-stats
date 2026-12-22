@@ -287,6 +287,7 @@ struct MenuBarContentView: View {
                     .monospacedDigit()
             }
         } detail: {
+            EnergyVerdict(averageWatts: stats.energy.averageWatts, watts: stats.energy.watts)
             HStack(spacing: 10) {
                 Text("today \(Fmt.kilowattHours(stats.energy.days.last?.wattHours ?? 0))")
                 Text("\(EnergyMonitor.visibleDays) days \(Fmt.kilowattHours(stats.energy.totalWattHours))")

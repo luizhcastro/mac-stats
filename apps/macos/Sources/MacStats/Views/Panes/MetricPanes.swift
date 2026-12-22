@@ -517,6 +517,9 @@ struct EnergyPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PaneHeader(title: "Energy", subtitle: "Drawn from the outlet, as estimated by macOS")
+                MetricCard(title: "Is this a lot?", icon: "gauge") {
+                    EnergyVerdict(averageWatts: stats.energy.averageWatts, watts: stats.energy.watts)
+                }
                 MetricCard(title: "Last \(EnergyMonitor.visibleDays) days", icon: "bolt") {
                     HStack(alignment: .firstTextBaseline) {
                         Text(Fmt.kilowattHours(stats.energy.totalWattHours))
