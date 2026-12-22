@@ -116,7 +116,7 @@ struct MainWindowView: View {
         } detail: {
             detailPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(detailBackground)
+                .background(Color(nsColor: .windowBackgroundColor))
         }
         .navigationTitle(selection.title)
         .onAppear { available = SidebarAvailability(stats.snapshot) }
@@ -124,11 +124,6 @@ struct MainWindowView: View {
             let next = SidebarAvailability(snap)
             if next != available { available = next }
         }
-    }
-
-    private var detailBackground: Color {
-        if #available(macOS 26, *) { return .clear }
-        return Color(nsColor: .windowBackgroundColor)
     }
 
     @ViewBuilder
