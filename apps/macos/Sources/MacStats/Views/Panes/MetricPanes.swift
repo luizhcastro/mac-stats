@@ -509,6 +509,108 @@ struct BatteryPane: View {
     }
 }
 
+struct EnergyPane: View {
+    @ObservedObject var stats: SystemStats
+    @State private var hovered: Date?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PaneHeader(title: "Energy", subtitle: "Drawn from the outlet, as estimated by macOS")
+                MetricCard(title: "Last \(EnergyMonitor.visibleDays) days", icon: "bolt") {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Fmt.kilowattHours(total))
+                            .font(.system(size: 36, weight: .semibold))
+                            .monospacedDigit()
+                        Spacer()
+                        Text(dayCaption)
+                            .font(.callout)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    EnergyBars(days: stats.energy.days, hovered: $hovered)
+                    HStack {
+                        if let first = stats.energy.days.first {
+                            Text(Self.format(first.date))
+                        }
+                        Spacer()
+                        Text("Today")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    if let recordingCaption {
+                        Text(recordingCaption)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                MetricCard(title: "Since startup", icon: "power") {
+                    StatRow(label: "Energy", value: Fmt.kilowattHours(stats.energy.bootWattHours))
+                    StatRow(label: "Average power", value: Fmt.watts(stats.energy.bootAverageWatts))
+                    StatRow(label: "Average per day", value: Fmt.kilowattHours(stats.energy.bootAverageWatts * 24))
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    private var total: Double {
+        stats.energy.days.reduce(0) { $0 + ($1.wattHours ?? 0) }
+    }
+
+    /// The hovered day, or today.
+    private var dayCaption: String {
+        guard let day = stats.energy.days.first(where: { $0.date == hovered }) ?? stats.energy.days.last else { return "" }
+        let label = day == stats.energy.days.last ? "Today" : Self.format(day.date)
+        return "\(label) · \(day.wattHours.map(Fmt.kilowattHours) ?? "no data")"
+    }
+
+    private var recordingCaption: String? {
+        if total == 0 { return "Recording started. The first bar takes about a minute." }
+        return stats.energy.recordingSince.map { "Recording since \(Self.format($0))" }
+    }
+
+    static func format(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+private struct EnergyBars: View {
+    let days: [EnergyMonitor.Day]
+    @Binding var hovered: Date?
+
+    private static let height: CGFloat = 120
+
+    var body: some View {
+        let peak = max(days.compactMap(\.wattHours).max() ?? 0, 1)
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(days, id: \.date) { day in
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.orange)
+                        .opacity(hovered == nil || hovered == day.date ? 1 : 0.4)
+                        .frame(maxWidth: 24)
+                        .frame(height: day.wattHours.map { max(2, Self.height * $0 / peak) } ?? 0)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: Self.height, alignment: .bottom)
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            if inside {
+                                hovered = day.date
+                            } else if hovered == day.date {
+                                hovered = nil
+                            }
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel(EnergyPane.format(day.date))
+                        .accessibilityValue(day.wattHours.map(Fmt.kilowattHours) ?? "No data")
+                }
+            }
+            Divider()
+        }
+    }
+}
+
 struct FansPane: View {
     @ObservedObject var stats: SystemStats
 

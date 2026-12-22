@@ -73,6 +73,10 @@ enum Fmt {
         String(format: "%.2f W", w)
     }
 
+    static func kilowattHours(_ wh: Double) -> String {
+        String(format: "%.2f kWh", wh / 1000)
+    }
+
     static func milliAmpHours(_ mAh: Int) -> String {
         "\(mAh) mAh"
     }
