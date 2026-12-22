@@ -58,6 +58,7 @@ apps/macos/Sources/MacStats/
 │   ├── WiFiMonitor.swift        # CoreWLAN: SSID, RSSI, channel/band/width, txRate
 │   ├── DiskMonitor.swift        # IOKit IOBlockStorageDriver + per-volume capacity + diskutil SMART
 │   ├── BatteryMonitor.swift     # IOPowerSources + AppleSmartBattery registry
+│   ├── EnergyMonitor.swift      # wall energy per day on Macs without a battery (AppleSmartBattery PowerTelemetryData), UserDefaults-backed
 │   ├── ProcessMonitor.swift     # libproc: proc_listpids + PROC_PIDTASKALLINFO + rusage
 │   ├── NetworkProcessMonitor.swift  # spawns `nettop` and parses per-process bytes_in/out
 │   ├── TemperatureMonitor.swift # private IOHIDEventSystemClient: CPU/GPU/SOC thermal sensors
@@ -74,7 +75,7 @@ apps/macos/Sources/MacStats/
     ├── PaneKit.swift               # shared pane primitives: PaneHeader, MetricCard, AreaSpark, DualAreaSpark, ScaleHelper
     └── Panes/
         ├── DashboardPane.swift     # at-a-glance card grid (cpu, mem, network, disk, battery, temperature) + top CPU processes
-        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Temperature / Fans + LeaderList
+        ├── MetricPanes.swift       # CPU / GPU / Memory / Disk / Network / Battery / Energy / Temperature / Fans + LeaderList
         └── ProcessesPane.swift     # full filterable / sortable process table
 
 apps/macos/Resources/
@@ -121,7 +122,7 @@ When the popover opens, `setDetailSamplingEnabled(true)` also calls `refresh(for
 
 ### Menu bar rendering
 
-- **One `NSStatusItem` per metric** (CPU, Temperature, RAM, Disk, Network — five total `BarMetric` cases). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
+- **One `NSStatusItem` per metric** (CPU, Temperature, RAM, Disk, Network, Energy, plus `appIcon` — seven total `BarMetric` cases; Energy shows the last minute's average watts and is offered only where `EnergyMonitor.isSupported`). Not a single item with a multi-slot label. This lets macOS hide items individually under width pressure instead of collapsing the whole group at once. Each item owns an `NSHostingView<SingleMetricLabel>`.
 - All items are **created once at launch** and toggled via `item.isVisible` when the user checks/unchecks a metric. Recreating items on every toggle turned out to be flaky (items occasionally failed to reappear).
 - Items share **one `NSPopover`** (`behavior = .transient`, no animation). Clicking any item's button opens the popover anchored to that button: a metric shows only its own section plus its top processes, `appIcon` shows every section.
 - Popover closes on outside click via a **global `NSEvent.addGlobalMonitorForEvents`** monitor for `leftMouseDown`/`rightMouseDown`. `.transient` alone is unreliable, especially when items get hidden.

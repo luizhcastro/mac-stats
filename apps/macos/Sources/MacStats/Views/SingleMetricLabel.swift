@@ -39,6 +39,8 @@ struct SingleMetricLabel: View {
             return compactShort(snapshot.disk.readPerSec + snapshot.disk.writePerSec)
         case .network:
             return compactShort(snapshot.network.bytesInPerSec + snapshot.network.bytesOutPerSec)
+        case .energy:
+            return snapshot.energy.watts.map { String(format: "%dW", Int($0.rounded())) } ?? "--W"
         case .appIcon:
             return ""
         }
@@ -64,6 +66,7 @@ struct SingleMetricLabel: View {
         case .temperature: return "99°"
         case .ram: return "\(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)GB"
         case .disk, .network: return "999M"
+        case .energy: return "99W"
         case .appIcon: return ""
         }
     }

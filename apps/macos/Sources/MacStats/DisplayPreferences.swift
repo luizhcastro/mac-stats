@@ -3,7 +3,11 @@ import Combine
 import AppKit
 
 enum BarMetric: String, CaseIterable, Identifiable, Codable {
-    case cpu, temperature, ram, disk, network, appIcon
+    case cpu, temperature, ram, disk, network, energy, appIcon
+
+    /// Metrics this Mac can show.
+    static let available = allCases.filter { $0 != .energy || EnergyMonitor.isSupported }
+
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -12,6 +16,7 @@ enum BarMetric: String, CaseIterable, Identifiable, Codable {
         case .ram: return "RAM"
         case .disk: return "Disk"
         case .network: return "Network"
+        case .energy: return "Energy"
         case .appIcon: return "App icon"
         }
     }
@@ -22,6 +27,7 @@ enum BarMetric: String, CaseIterable, Identifiable, Codable {
         case .ram: return "memorychip"
         case .disk: return "internaldrive"
         case .network: return "network"
+        case .energy: return "bolt"
         case .appIcon: return "app.badge"
         }
     }
@@ -31,7 +37,7 @@ enum BarMetric: String, CaseIterable, Identifiable, Codable {
 final class DisplayPreferences: ObservableObject {
     private let key = "menubar.metrics"
     private let dockKey = "dock.icon"
-    private static let order: [BarMetric] = [.cpu, .temperature, .ram, .disk, .network, .appIcon]
+    private static let order: [BarMetric] = [.cpu, .temperature, .ram, .disk, .network, .energy, .appIcon]
 
     @Published private(set) var selected: [BarMetric] = [.cpu]
 
@@ -73,7 +79,7 @@ final class DisplayPreferences: ObservableObject {
 
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([BarMetric].self, from: data),
+              let decoded = try? JSONDecoder().decode([BarMetric].self, from: data).filter(BarMetric.available.contains),
               !decoded.isEmpty else {
             return
         }
