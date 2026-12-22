@@ -3,11 +3,12 @@ import Combine
 import AppKit
 
 enum BarMetric: String, CaseIterable, Identifiable, Codable {
-    case cpu, temperature, ram, disk, network, appIcon
+    case cpu, gpu, temperature, ram, disk, network, appIcon
     var id: String { rawValue }
     var label: String {
         switch self {
         case .cpu: return "CPU"
+        case .gpu: return "GPU"
         case .temperature: return "Temp"
         case .ram: return "RAM"
         case .disk: return "Disk"
@@ -18,6 +19,7 @@ enum BarMetric: String, CaseIterable, Identifiable, Codable {
     var icon: String {
         switch self {
         case .cpu: return "cpu"
+        case .gpu: return "display"
         case .temperature: return "thermometer"
         case .ram: return "memorychip"
         case .disk: return "internaldrive"
@@ -31,7 +33,7 @@ enum BarMetric: String, CaseIterable, Identifiable, Codable {
 final class DisplayPreferences: ObservableObject {
     private let key = "menubar.metrics"
     private let dockKey = "dock.icon"
-    private static let order: [BarMetric] = [.cpu, .temperature, .ram, .disk, .network, .appIcon]
+    private static let order: [BarMetric] = [.cpu, .gpu, .temperature, .ram, .disk, .network, .appIcon]
 
     @Published private(set) var selected: [BarMetric] = [.cpu]
 

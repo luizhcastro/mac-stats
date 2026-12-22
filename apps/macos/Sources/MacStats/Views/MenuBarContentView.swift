@@ -16,6 +16,10 @@ struct MenuBarContentView: View {
             }
             Divider()
             cpuSection
+            if stats.gpu.hasReadings {
+                Divider()
+                gpuSection
+            }
             if stats.temperature.hasReadings {
                 Divider()
                 temperatureSection
@@ -123,6 +127,33 @@ struct MenuBarContentView: View {
             .monospacedDigit()
             Sparkline(values: stats.cpuHistory, max: 100)
                 .frame(height: 28)
+        }
+    }
+
+    private var gpuSection: some View {
+        PopoverSection("gpu", expandedByDefault: false) {
+            HStack {
+                Label("GPU", systemImage: "display")
+                    .font(.headline)
+                    .fixedSize()
+                Spacer()
+                Text(Fmt.percent(stats.gpu.utilizationPercent))
+                    .monospacedDigit()
+            }
+        } detail: {
+            HStack(spacing: 10) {
+                Text("renderer \(Fmt.percent(stats.gpu.rendererUtilizationPercent))")
+                Text("tiler \(Fmt.percent(stats.gpu.tilerUtilizationPercent))")
+                if stats.gpu.vramUsedBytes > 0 {
+                    Text("VRAM \(Fmt.bytes(stats.gpu.vramUsedBytes))")
+                }
+                if stats.temperature.gpuCelsius > 0 {
+                    Text(Self.tempText(stats.temperature.gpuCelsius))
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
         }
     }
 

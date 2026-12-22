@@ -51,7 +51,7 @@ final class StatusBarController {
     }
 
     private func buildAllStatusItems() {
-        let order: [BarMetric] = [.appIcon, .network, .disk, .ram, .temperature, .cpu]
+        let order: [BarMetric] = [.appIcon, .network, .disk, .ram, .temperature, .gpu, .cpu]
         for metric in order {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             item.autosaveName = "macstats.\(metric.rawValue)"

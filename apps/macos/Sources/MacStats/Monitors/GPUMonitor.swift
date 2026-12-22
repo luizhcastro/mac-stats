@@ -26,7 +26,23 @@ final class GPUMonitor {
     private let nameKey = "IOClass" as CFString
     private let modelKey = "model" as CFString
 
+    /// The driver reports the average since the previous read, whoever made it.
+    /// Closer together than this, reads come back as 0% or noise.
+    private static let minimumInterval: Duration = .milliseconds(500)
+    private var last = Sample.empty
+    private var lastReadAt: ContinuousClock.Instant?
+
+    /// A call too soon after the previous one (a forced refresh right after a
+    /// tick) repeats its result.
     func sample() -> Sample {
+        let now = ContinuousClock.now
+        if let lastReadAt, now - lastReadAt < Self.minimumInterval { return last }
+        lastReadAt = now
+        last = read()
+        return last
+    }
+
+    private func read() -> Sample {
         var iterator: io_iterator_t = 0
         guard let matching = IOServiceMatching("IOAccelerator") else { return .empty }
         guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {

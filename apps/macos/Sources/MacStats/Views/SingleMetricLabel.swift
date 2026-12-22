@@ -24,8 +24,9 @@ struct SingleMetricLabel: View {
     static func text(for metric: BarMetric, in snapshot: SystemSnapshot) -> String {
         switch metric {
         case .cpu:
-            let v = Int(snapshot.cpu.usage.rounded())
-            return String(format: "%d%%", min(max(v, 0), 100))
+            return percent(snapshot.cpu.usage)
+        case .gpu:
+            return snapshot.gpu.hasReadings ? percent(snapshot.gpu.utilizationPercent) : "--%"
         case .temperature:
             let t = snapshot.temperature.cpuCelsius > 0
                 ? snapshot.temperature.cpuCelsius
@@ -44,6 +45,10 @@ struct SingleMetricLabel: View {
         }
     }
 
+    private static func percent(_ value: Double) -> String {
+        String(format: "%d%%", min(max(Int(value.rounded()), 0), 100))
+    }
+
     private static func compactShort(_ bps: Double) -> String {
         if bps < 1024 { return "0K" }
         if bps < 1024 * 1024 {
@@ -57,7 +62,7 @@ struct SingleMetricLabel: View {
 
     private var width: CGFloat {
         switch metric {
-        case .cpu: return 30
+        case .cpu, .gpu: return 30
         case .temperature: return 26
         case .ram: return 32
         case .disk: return 36

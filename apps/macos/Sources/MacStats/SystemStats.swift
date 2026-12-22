@@ -188,7 +188,7 @@ final class SystemStats: ObservableObject {
     }
 
     /// Main-window-only data on top of the detail tier: per-core CPU,
-    /// per-interface stats, Wi-Fi, GPU, fans, public IP, SMART and the full
+    /// per-interface stats, Wi-Fi, fans, public IP, SMART and the full
     /// history. The popover never shows these. Callers must also hold a
     /// detail retain.
     func retainWindowDetail() {
@@ -344,7 +344,6 @@ private actor StatsSampler {
     private static let processRefreshIntervalTicks = 2
     private static let batteryRefreshIntervalTicks = 30
     private static let temperatureRefreshIntervalTicks = 5
-    private static let gpuRefreshIntervalTicks = 5
     private static let fanRefreshIntervalTicks = 5
     private static let wifiRefreshIntervalTicks = 5
     private static let historyCapacity = 60
@@ -389,8 +388,6 @@ private actor StatsSampler {
     private var lastTemperatureSampleTick: Int?
     private var temperatureInFlight = false
     private static let temperatureQueue = DispatchQueue(label: "macstats.temperature", qos: .utility)
-    private var lastGPU = GPUMonitor.Sample.empty
-    private var lastGPUSampleTick: Int?
     private var lastFans = FanMonitor.Sample.empty
     private var lastFansSampleTick: Int?
     private var lastWiFiSampleTick: Int?
@@ -516,11 +513,6 @@ private actor StatsSampler {
             lastWiFiSampleTick = tickCount
         }
 
-        if windowDetail && shouldRefreshGPU(force: forceDetailRefresh) {
-            lastGPU = gpuMonitor.sample()
-            lastGPUSampleTick = tickCount
-        }
-
         if windowDetail && shouldRefreshFans(force: forceDetailRefresh) {
             lastFans = fanMonitor.sample()
             lastFansSampleTick = tickCount
@@ -582,7 +574,7 @@ private actor StatsSampler {
             battery: lastBattery,
             disk: disk,
             temperature: lastTemperature,
-            gpu: lastGPU,
+            gpu: gpuMonitor.sample(),
             fans: lastFans,
             thermal: thermal,
             history: history,
@@ -647,12 +639,6 @@ private actor StatsSampler {
         if force { return true }
         guard let lastTemperatureSampleTick else { return true }
         return tickCount - lastTemperatureSampleTick >= Self.temperatureRefreshIntervalTicks
-    }
-
-    private func shouldRefreshGPU(force: Bool) -> Bool {
-        if force { return true }
-        guard let lastGPUSampleTick else { return true }
-        return tickCount - lastGPUSampleTick >= Self.gpuRefreshIntervalTicks
     }
 
     private func shouldRefreshFans(force: Bool) -> Bool {
