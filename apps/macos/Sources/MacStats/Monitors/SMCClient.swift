@@ -21,6 +21,9 @@ private struct SMCKeyData_keyInfo_t {
     var dataSize: UInt32 = 0
     var dataType: UInt32 = 0
     var dataAttributes: UInt8 = 0
+    // C pads this struct to 12 bytes and Swift doesn't. AppleSMC rejects any
+    // SMCKeyData_t that isn't exactly 80 bytes.
+    var padding: (UInt8, UInt8, UInt8) = (0, 0, 0)
 }
 
 private typealias SMCBytes = (
