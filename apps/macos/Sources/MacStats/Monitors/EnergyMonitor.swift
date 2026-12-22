@@ -47,9 +47,9 @@ final class EnergyMonitor {
 
         func since(_ previous: Counter) -> Counter? {
             guard let energy = SamplingMath.delta(current: microwattHours, previous: previous.microwattHours),
-                  let sampled = SamplingMath.delta(current: sampledSeconds, previous: previous.sampledSeconds),
-                  let awake = SamplingMath.delta(current: awakeSeconds, previous: previous.awakeSeconds)
+                  let sampled = SamplingMath.delta(current: sampledSeconds, previous: previous.sampledSeconds)
             else { return nil }
+            let awake = SamplingMath.delta(current: awakeSeconds, previous: previous.awakeSeconds) ?? 0
             return Counter(microwattHours: energy, sampledSeconds: sampled, awakeSeconds: awake)
         }
     }
@@ -61,7 +61,8 @@ final class EnergyMonitor {
         var days: [String: Double]
     }
 
-    static let isSupported = readCounter() != nil
+    /// Looks for the counter, not its value: it can still be zero right after boot.
+    static let isSupported = readTelemetry()?["AccumulatedWallEnergyEstimate"] != nil
     static let visibleDays = 30
     private static let defaultsKey = "energy.history"
 
@@ -110,7 +111,8 @@ final class EnergyMonitor {
         // The counter keeps running while the app is closed, but not across a reboot.
         let boot = Self.bootTime()
         let rebooted = previous.readAt < boot
-        guard let used = counter.since(rebooted ? .zero : previous.counter) else {
+        let baseline = rebooted ? .zero : previous.counter
+        guard let used = counter.since(baseline) else {
             save(Record(counter: counter, readAt: now, days: previous.days))
             return
         }
@@ -123,7 +125,11 @@ final class EnergyMonitor {
         for part in Self.split(used.wattHours, from: rebooted ? boot : previous.readAt, to: now, calendar: .current) {
             days[Self.key(for: part.day), default: 0] += part.wattHours
         }
-        save(Record(counter: counter, readAt: now, days: days))
+        // Right after waking, the driver's seconds don't include the sleep yet, so
+        // awake time drops. Lowering the baseline would bill the sleep as awake.
+        var next = counter
+        next.awakeSeconds = max(counter.awakeSeconds, baseline.awakeSeconds)
+        save(Record(counter: next, readAt: now, days: days))
     }
 
     /// Spreads energy over the days of an interval in proportion to time, so a
@@ -162,7 +168,7 @@ final class EnergyMonitor {
         return Date(timeIntervalSince1970: TimeInterval(time.tv_sec))
     }
 
-    private static func readCounter() -> Counter? {
+    private static func readTelemetry() -> [String: Any]? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
@@ -170,8 +176,12 @@ final class EnergyMonitor {
         func property(_ key: String) -> Any? {
             IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
         }
-        guard property("BatteryInstalled") as? Bool == false,
-              let telemetry = property("PowerTelemetryData") as? [String: Any],
+        guard property("BatteryInstalled") as? Bool == false else { return nil }
+        return property("PowerTelemetryData") as? [String: Any]
+    }
+
+    private static func readCounter() -> Counter? {
+        guard let telemetry = readTelemetry(),
               let energy = telemetry["AccumulatedWallEnergyEstimate"] as? UInt64,
               let sampled = telemetry["SystemPowerInAccumulatorCount"] as? UInt64,
               let elapsed = telemetry["SystemLoadAccumulatorCount"] as? UInt64,
