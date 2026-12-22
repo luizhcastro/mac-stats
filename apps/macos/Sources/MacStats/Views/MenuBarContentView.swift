@@ -1,14 +1,58 @@
 import SwiftUI
 import AppKit
 
+/// Popover content. A metric's item opens that metric alone; the app icon opens
+/// every section.
 struct MenuBarContentView: View {
     @ObservedObject var stats: SystemStats
     @ObservedObject var prefs: DisplayPreferences
-    var focus: BarMetric = .cpu
+    var focus: BarMetric = .appIcon
     var openWindow: () -> Void = {}
     @ObservedObject private var updates = UpdateChecker.shared
 
     var body: some View {
+        Group {
+            if focus == .appIcon {
+                allSections
+            } else {
+                focusedSection
+            }
+        }
+        // One line per row everywhere: truncate, never wrap (a wrapped title or
+        // caption row breaks the section grid). No minimumScaleFactor: the
+        // popover's self-sizing pass applied it even with room to spare, so
+        // fonts shrank whenever every section was collapsed.
+        .lineLimit(1)
+        .padding(14)
+        .frame(width: 340)
+    }
+
+    private var focusedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let version = updates.availableVersion {
+                updateBanner(version)
+                Divider()
+            }
+            switch focus {
+            case .cpu, .appIcon: cpuSection
+            case .temperature: temperatureSection
+            case .ram: memorySection
+            case .disk: diskSection
+            case .network: networkSection
+            }
+            Divider()
+            processesSection(showsTabs: false)
+            Divider()
+            HStack {
+                openWindowButton
+                Spacer()
+                quitButton
+            }
+        }
+        .environment(\.popoverSectionPinned, true)
+    }
+
+    private var allSections: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if let version = updates.availableVersion {
@@ -35,28 +79,40 @@ struct MenuBarContentView: View {
                 SoundSection()
             }
             Divider()
-            PopoverSection("processes") {
-                Label("Top processes", systemImage: "list.bullet.rectangle")
-                    .font(.headline)
-                    .fixedSize()
-            } detail: {
-                TopProcessesView(stats: stats, initialTab: .init(focus))
-            }
+            processesSection(showsTabs: true)
             Divider()
             HStack {
                 Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
-                    .keyboardShortcut("q")
-                    .buttonStyle(.borderless)
+                quitButton
             }
         }
-        // One line per row everywhere: truncate, never wrap (a wrapped title or
-        // caption row breaks the section grid). No minimumScaleFactor: the
-        // popover's self-sizing pass applied it even with room to spare, so
-        // fonts shrank whenever every section was collapsed.
-        .lineLimit(1)
-        .padding(14)
-        .frame(width: 340)
+    }
+
+    private func processesSection(showsTabs: Bool) -> some View {
+        PopoverSection("processes") {
+            Label("Top processes", systemImage: "list.bullet.rectangle")
+                .font(.headline)
+                .fixedSize()
+        } detail: {
+            TopProcessesView(stats: stats, initialTab: .init(focus), showsTabs: showsTabs)
+        }
+    }
+
+    private var quitButton: some View {
+        Button("Quit") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+            .buttonStyle(.borderless)
+    }
+
+    private var openWindowButton: some View {
+        Button {
+            openWindow()
+        } label: {
+            Image(systemName: "macwindow")
+        }
+        .buttonStyle(.borderless)
+        .help("Open main window")
+        .accessibilityLabel("Open main window")
     }
 
     private var header: some View {
@@ -75,13 +131,7 @@ struct MenuBarContentView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button {
-                openWindow()
-            } label: {
-                Image(systemName: "macwindow")
-            }
-            .buttonStyle(.borderless)
-            .help("Open main window")
+            openWindowButton
         }
     }
 
@@ -203,7 +253,7 @@ struct MenuBarContentView: View {
             Label("Network", systemImage: "network")
                 .font(.headline)
                 .fixedSize()
-                .padding(.leading, PopoverSection<EmptyView, EmptyView>.chevronWidth)
+                .padding(.leading, focus == .appIcon ? PopoverSection<EmptyView, EmptyView>.chevronWidth : 0)
             Spacer()
             Image(systemName: "arrow.down")
             Text(Fmt.rate(stats.network.bytesInPerSec))
@@ -314,6 +364,11 @@ struct Sparkline: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Sections stay open and lose their chevron: the popover shows one metric.
+    @Entry var popoverSectionPinned = false
+}
+
 /// Popover section with a clickable header that collapses the detail below
 /// it. Collapsed state persists per section (`popover.expanded.<key>`), so the
 /// popover stays as short as the user left it.
@@ -321,6 +376,7 @@ struct PopoverSection<Header: View, Detail: View>: View {
     static var chevronWidth: CGFloat { 14 }
 
     @AppStorage private var expanded: Bool
+    @Environment(\.popoverSectionPinned) private var pinned
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let header: Header
     private let detail: Detail
@@ -333,26 +389,36 @@ struct PopoverSection<Header: View, Detail: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                withAnimation(Motion.spring(reduceMotion: reduceMotion)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 0) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .frame(width: Self.chevronWidth, alignment: .leading)
-                    header
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if expanded {
+        VStack(alignment: .leading, spacing: pinned ? 8 : 4) {
+            if pinned {
+                header
                 detail
-                    .padding(.leading, Self.chevronWidth)
-                    .transition(Motion.reveal(reduceMotion: reduceMotion))
+            } else {
+                collapsible
             }
+        }
+    }
+
+    @ViewBuilder
+    private var collapsible: some View {
+        Button {
+            withAnimation(Motion.spring(reduceMotion: reduceMotion)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 0) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: Self.chevronWidth, alignment: .leading)
+                header
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        if expanded {
+            detail
+                .padding(.leading, Self.chevronWidth)
+                .transition(Motion.reveal(reduceMotion: reduceMotion))
         }
     }
 }

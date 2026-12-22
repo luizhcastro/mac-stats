@@ -16,7 +16,7 @@ struct SingleMetricLabel: View {
         if metric == .appIcon {
             AppIconLabel()
         } else {
-            SingleMetricLabelContent(text: model.text, icon: metric.icon, width: width)
+            SingleMetricLabelContent(text: model.text, icon: metric.icon, widest: widest)
                 .equatable()
         }
     }
@@ -55,14 +55,15 @@ struct SingleMetricLabel: View {
         return String(format: "%.0fG", bps / 1024 / 1024 / 1024)
     }
 
-    private var width: CGFloat {
+    /// Longest text the metric can show. It reserves the item's width, so the
+    /// menu bar doesn't shift when a value gains a digit.
+    private var widest: String {
         switch metric {
-        case .cpu: return 30
-        case .temperature: return 26
-        case .ram: return 32
-        case .disk: return 36
-        case .network: return 36
-        case .appIcon: return 18
+        case .cpu: return "100%"
+        case .temperature: return "100°"
+        case .ram: return "\(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)G"
+        case .disk, .network: return "999M"
+        case .appIcon: return ""
         }
     }
 }
@@ -113,19 +114,25 @@ private struct AppIconLabel: View {
 private struct SingleMetricLabelContent: View, Equatable {
     let text: String
     let icon: String
-    let width: CGFloat
+    let widest: String
 
-    private static let valueFont = Font.system(size: 9, weight: .bold).monospacedDigit()
-    private static let iconFont = Font.system(size: 9, weight: .semibold)
+    // 13 pt is the menu bar's own text size.
+    private static let valueFont = Font.system(size: 13, weight: .medium).monospacedDigit()
+    private static let iconFont = Font.system(size: 12, weight: .medium)
 
     var body: some View {
-        VStack(spacing: 0) {
+        HStack(spacing: 4) {
             Image(systemName: icon)
                 .font(Self.iconFont)
-            Text(text)
+            Text(widest)
+                .hidden()
+                .overlay(alignment: .leading) {
+                    // Scales only for "1000K"..."1023K", one digit over the slot.
+                    Text(text)
+                        .minimumScaleFactor(0.7)
+                }
                 .font(Self.valueFont)
                 .lineLimit(1)
-                .frame(width: width, alignment: .center)
         }
         .fixedSize(horizontal: true, vertical: false)
     }

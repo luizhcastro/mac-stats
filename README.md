@@ -21,7 +21,7 @@ Activity Monitor is heavy and buried in `/Applications/Utilities`; iStat Menus i
 ## What it does
 
 - **Menu bar** — pick any of CPU %, temperature, RAM, disk I/O and network rate. Each one is its own status item, so macOS hides them one by one when the bar gets crowded. Prefer a clean bar? Turn on the plain app icon and drop every metric.
-- **Dropdown** — live readouts per domain plus the top processes by CPU / RAM / Disk / Network / Energy. Clicking an icon opens the list already on that metric's tab.
+- **Dropdown** — clicking a metric opens just that metric with its top processes. The plain app icon opens everything: live readouts per domain plus the top processes by CPU / RAM / Disk / Network / Energy.
 - **Main window** — Overview, CPU, GPU, Memory, Disk, Network, Battery, Temperature, Fans and a filterable process table, each chart with a `1m / 1h / 24h` switcher.
 - **Cheap when idle** — the expensive probes (process list, battery, volume capacity, temperature, GPU, fans, Wi-Fi, `nettop`) only run while some view needs them. Idle sits around 76 MB and ~0.5 % CPU.
 - **Settings** — last tab in the main window sidebar: what shows in the menu bar, and whether MacStats appears in the Dock (off by default).
@@ -49,7 +49,7 @@ Needs the Swift 6.3 toolchain (Xcode 15+). No package dependencies.
 
 ## Usage
 
-Click any menu bar item to open the dropdown. The checkboxes at the bottom choose which metrics show in the bar (persisted across restarts). The window icon in the header opens the main window; `⌘Q` quits. There's no settings window, on purpose.
+Click a menu bar metric to open it, or the app icon to open everything. The checkboxes at the bottom choose which metrics show in the bar (persisted across restarts). The window icon opens the main window; `⌘Q` quits. There's no settings window, on purpose.
 
 ## Limitations
 

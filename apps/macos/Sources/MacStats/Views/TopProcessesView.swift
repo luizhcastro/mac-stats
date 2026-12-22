@@ -3,10 +3,12 @@ import SwiftUI
 struct TopProcessesView: View {
     @ObservedObject var stats: SystemStats
     @State private var tab: Metric
+    private let showsTabs: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(stats: SystemStats, initialTab: Metric = .cpu) {
+    init(stats: SystemStats, initialTab: Metric = .cpu, showsTabs: Bool = true) {
         self.stats = stats
+        self.showsTabs = showsTabs
         _tab = State(initialValue: initialTab)
     }
 
@@ -36,12 +38,14 @@ struct TopProcessesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SlidingSegmented(options: Metric.allCases, selection: $tab, label: \.rawValue)
-            .onAppear { stats.setEnergyTrackingEnabled(tab == .energy) }
-            .onChange(of: tab) { newValue in
-                stats.setEnergyTrackingEnabled(newValue == .energy)
+            if showsTabs {
+                SlidingSegmented(options: Metric.allCases, selection: $tab, label: \.rawValue)
+                    .onAppear { stats.setEnergyTrackingEnabled(tab == .energy) }
+                    .onChange(of: tab) { newValue in
+                        stats.setEnergyTrackingEnabled(newValue == .energy)
+                    }
+                    .onDisappear { stats.setEnergyTrackingEnabled(false) }
             }
-            .onDisappear { stats.setEnergyTrackingEnabled(false) }
 
             // Empty until the first process sample after opening (and Energy /
             // Net only start measuring once their tab is picked): skeleton rows,
